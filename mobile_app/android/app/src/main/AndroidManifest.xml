@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
 
     <application
-        android:label="Mini Drone"
+        android:label="Mini Drone Wajed"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -94,7 +94,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final t = lien.telemetrie;
         return Scaffold(
           appBar: AppBar(
-            title: const Text('Mini Drone'),
+            title: const Text('Mini Drone Wajed'),
             actions: [
               if (lien.liaison != Liaison.arretee)
                 TextButton(onPressed: lien.deconnecter, child: Text(lien.demo ? 'Quitter' : 'Déconnecter')),

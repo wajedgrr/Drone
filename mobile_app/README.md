@@ -1,4 +1,4 @@
-# Application Mini Drone
+# Application Mini Drone Wajed
 
 Application Flutter (Android, iOS) pour les essais au banc du drone, **sans hélices**. Elle demande le firmware `ESP32C3_Drone_V0_8`. Les gaz sont bridés à 25 % : le drone ne peut pas décoller.
 

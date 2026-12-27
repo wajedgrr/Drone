@@ -27,7 +27,7 @@ class _MiniDroneAppState extends State<MiniDroneApp> {
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1F6F8B), brightness: b),
     );
     return MaterialApp(
-      title: 'Mini Drone',
+      title: 'Mini Drone Wajed',
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
       home: HomePage(lien: _lien),
