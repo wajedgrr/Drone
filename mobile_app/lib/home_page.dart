@@ -94,6 +94,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
               _etat(context, t),
+              if (t != null && (t.batterie == Batterie.faible || t.batterie == Batterie.vide))
+                _alerteBatterie(context, t),
               if (lien.liaison != Liaison.connectee) _connexion(context),
               if (t != null) ...[
                 const SizedBox(height: 16),
@@ -146,6 +148,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _alerteBatterie(BuildContext context, Telemetrie t) {
+    final c = Theme.of(context).colorScheme;
+    final vide = t.batterie == Batterie.vide;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: vide ? c.error : c.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.battery_alert, color: vide ? c.onError : c.onErrorContainer),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              vide ? 'Batterie vide : moteurs coupés. Rechargez-la.' : 'Batterie faible : rechargez-la bientôt.',
+              style: TextStyle(color: vide ? c.onError : c.onErrorContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _connexion(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -191,7 +218,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _Mesure('Roulis', '${t.roulis.toStringAsFixed(1)}°'),
             _Mesure('Tangage', '${t.tangage.toStringAsFixed(1)}°'),
             _Mesure('Lacet', '${t.lacet.toStringAsFixed(1)}°'),
-            _Mesure('Batterie', '${t.batterie.toStringAsFixed(2)} V'),
+            _Mesure('Batterie', t.batterie == Batterie.nonMesuree ? 'Non mesurée' : '${t.tension.toStringAsFixed(2)} V'),
           ],
         ),
         const SizedBox(height: 16),
@@ -227,7 +254,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           FilledButton(
-            onPressed: libre && t.imuOk && t.calibre ? _armer : null,
+            onPressed: libre && t.imuOk && t.calibre && t.batterie != Batterie.vide ? _armer : null,
             child: const Text('Armer'),
           ),
           const SizedBox(height: 8),

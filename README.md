@@ -9,7 +9,7 @@ Mini drone à quatre moteurs piloté par un ESP32-C3 : simulation en Python, fir
 | Dossier | Contenu |
 |---|---|
 | `simulation/physics` | Simulation du vol. Version actuelle : `full_drone_simulation_V2_17.py` |
-| `firmware/ESP32C3_Drone_V0_4` | Firmware actuel : MPU6050, sécurités, stabilisation bridée, Wi-Fi |
+| `firmware/ESP32C3_Drone_V0_5` | Firmware actuel : MPU6050, sécurités, batterie, stabilisation bridée, Wi-Fi |
 | `firmware/ESP32C3_Drone_V0_3`, `V0_2` | Versions précédentes, par USB seulement |
 | `mobile_app` | Application Flutter pour les essais au banc |
 | `firmware/tests` | Tests du firmware sur PC |
@@ -31,7 +31,7 @@ Ajoutez `--test` à la dernière commande pour lancer les scénarios de robustes
 ## Firmware
 
 1. Câblez le drone selon `hardware/wiring/cablage.md`.
-2. Ouvrez `ESP32C3_Drone_V0_4.ino` dans l'IDE Arduino (core ESP32 4.0.0, aucune autre bibliothèque).
+2. Ouvrez `ESP32C3_Drone_V0_5.ino` dans l'IDE Arduino (core ESP32 4.0.0, aucune autre bibliothèque).
 3. Choisissez **ESP32C3 Dev Module** et **USB CDC On Boot = Enabled**.
 4. Suivez `documentation/essais_banc.md`.
 

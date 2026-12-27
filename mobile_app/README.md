@@ -1,6 +1,6 @@
 # Application Mini Drone
 
-Application Flutter (Android, iOS) pour les essais au banc du drone, **sans hélices**. Elle demande le firmware `ESP32C3_Drone_V0_4`. Ce n'est pas une radiocommande de vol.
+Application Flutter (Android, iOS) pour les essais au banc du drone, **sans hélices**. Elle demande le firmware `ESP32C3_Drone_V0_5`. Ce n'est pas une radiocommande de vol.
 
 Elle affiche les angles, la puissance des moteurs et la tension, et permet de calibrer, d'armer, d'essayer un moteur, de lancer la stabilisation et de tout arrêter.
 

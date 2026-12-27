@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 /// Drone fictif pour essayer l'application sans matériel.
 ///
-/// Parle le même protocole que le firmware V0.4 et applique les mêmes règles :
+/// Parle le même protocole que le firmware V0.5 et applique les mêmes règles :
 /// durées, puissances maximales, refus d'armement, arrêt d'urgence.
 class DroneDemo {
   static const _pas = 0.1; // s, un appel de [avancer]
@@ -17,6 +17,8 @@ class DroneDemo {
   double _tangage = 0;
   final _moteurs = List<double>.filled(4, 0);
   int _gaz = 0;
+  double _tension = 4.1;
+  int _batterie = 1; // 1 OK, 2 faible, 3 vide
   double _finEssai = 0;
   double _derniereCommande = 0;
   int? _dernierNumero;
@@ -54,11 +56,30 @@ class DroneDemo {
       }
       if (_gaz > 0) _stabiliser();
     }
+    messages.addAll(_decharger());
     messages.add(
       'T $_etat 1 ${_calibre ? 1 : 0} ${_roulis.toStringAsFixed(1)} ${_tangage.toStringAsFixed(1)} 0.0 '
-      '${_moteurs.map((p) => p.toStringAsFixed(0)).join(' ')} 3.90',
+      '${_moteurs.map((p) => p.toStringAsFixed(0)).join(' ')} '
+      '${_tension.toStringAsFixed(2)} $_batterie',
     );
     return messages;
+  }
+
+  /// La batterie baisse vite quand les moteurs tournent, pour montrer les alertes.
+  List<String> _decharger() {
+    if (_moteurs.any((p) => p > 0)) _tension -= 0.01 * _pas;
+    if (_batterie < 3 && _tension < 3.2) {
+      _batterie = 3;
+      final arme = _etat == 'ARME';
+      if (arme) _etat = 'DESARME';
+      _couper();
+      return ['L BATTERIE VIDE (démo) : quittez puis relancez la démo.', if (arme) 'L DESARME : batterie vide'];
+    }
+    if (_batterie < 2 && _tension < 3.5) {
+      _batterie = 2;
+      return const ['L Batterie faible (démo)'];
+    }
+    return const [];
   }
 
   List<String> _urgence() {
@@ -75,6 +96,7 @@ class DroneDemo {
         if (_etat == 'URGENCE') return const ["L Armement refuse : arret d'urgence actif."];
         if (_etat == 'ARME') return const ['L Armement refuse : deja arme.'];
         if (!_calibre) return const ['L Armement refuse : non calibre.'];
+        if (_tension < 3.6) return const ['L Armement refuse : batterie trop faible. Relancez la démo.'];
         _couper();
         _etat = 'ARME';
         return const ['L ARME (démo)'];

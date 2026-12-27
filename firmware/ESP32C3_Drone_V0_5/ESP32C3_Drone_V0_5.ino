@@ -1,5 +1,6 @@
-// ESP32-C3 MINI DRONE - Firmware V0.4
-// Banc d'essai SANS HELICES : V0.3 + liaison Wi-Fi avec l'application mobile.
+// ESP32-C3 MINI DRONE - Firmware V0.5
+// Banc d'essai SANS HELICES : stabilisation bridee, liaison Wi-Fi avec l'application
+// mobile, protection de la batterie.
 // La puissance est bridee : ce firmware ne peut pas faire voler le drone.
 // Validez d'abord les signes des angles et l'ordre des moteurs (voir "aide").
 //
@@ -52,6 +53,19 @@ const int CALIB_MESURES = 500;                  // 2 s
 const float CALIB_ECART_MAX = 3.0f;             // deg/s, max - min autorise
 const float CALIB_BIAIS_MAX = 25.0f;            // deg/s
 
+// ---------------------------------------------------------------- Batterie LiPo 1S
+// Mettre false seulement si le pont diviseur n'est pas monte : plus aucune protection.
+const bool BATTERIE_CABLEE = true;
+const float RAPPORT_PONT = 2.0f;        // a ajuster avec un multimetre
+const float TENSION_ABSENTE = 2.5f;     // V, en dessous : pas de batterie (USB seul)
+const float TENSION_ARMEMENT = 3.6f;    // V, armement refuse en dessous
+const float TENSION_FAIBLE = 3.5f;      // V, alerte
+const float TENSION_VIDE = 3.2f;        // V, moteurs coupes apres DELAI_VIDE_MS
+const float TENSION_RECHARGEE = 3.7f;   // V, leve l'etat "vide"
+const uint32_t DELAI_VIDE_MS = 1000;    // ignore les creux dus aux moteurs
+const uint32_t PERIODE_BATTERIE_MS = 50;
+const float LISSAGE_BATTERIE = 0.1f;    // environ 0,5 s
+
 // ---------------------------------------------------------------- Stabilisation
 // Gains et modele de la simulation V2.17. Valeurs supposees, pas mesurees.
 const float KP_ATT = 100.0f, KD_ATT = 18.0f;
@@ -74,6 +88,7 @@ const float GYRO_LSB = 65.5f;     // +-500 deg/s
 const float ACCEL_LSB = 4096.0f;  // +-8 g
 
 enum Etat { DESARME, ARME, URGENCE };
+enum Batterie { BATT_ABSENTE, BATT_OK, BATT_FAIBLE, BATT_VIDE };
 
 Etat etat = DESARME;
 bool pwmOk = false;
@@ -90,6 +105,11 @@ float biais[3] = {0, 0, 0};
 float gyro[3];   // deg/s, biais retire
 float accel[3];  // g
 float roulis = 0, tangage = 0, lacet = 0;
+
+Batterie batterie = BATT_ABSENTE;
+float tension = 0;               // V, lissee
+uint32_t derniereMesureBattMs = 0;
+uint32_t tensionCorrecteMs = 0;  // dernier instant au-dessus de TENSION_VIDE
 
 uint8_t brutPrecedent[14];
 int erreursImu = 0;
@@ -139,14 +159,16 @@ const char *nomEtat() {
   return etat == ARME ? "ARME" : etat == URGENCE ? "URGENCE" : "DESARME";
 }
 
-float tensionBatterie() { return analogReadMilliVolts(PIN_BATTERIE) * 2.0f / 1000.0f; }
+const char *nomBatterie() {
+  return batterie == BATT_OK ? "OK" : batterie == BATT_FAIBLE ? "FAIBLE" : batterie == BATT_VIDE ? "VIDE" : "non mesuree";
+}
 
 void envoyerTelemetrie() {
   if (millis() - derniereTelemetrieMs < PERIODE_TELEMETRIE_MS) return;
   derniereTelemetrieMs = millis();
-  char t[120];
-  snprintf(t, sizeof(t), "T %s %d %d %.1f %.1f %.1f %.0f %.0f %.0f %.0f %.2f", nomEtat(), imuOk, calibre,
-           roulis, tangage, lacet, puissance[0], puissance[1], puissance[2], puissance[3], tensionBatterie());
+  char t[128];
+  snprintf(t, sizeof(t), "T %s %d %d %.1f %.1f %.1f %.0f %.0f %.0f %.0f %.2f %d", nomEtat(), imuOk, calibre,
+           roulis, tangage, lacet, puissance[0], puissance[1], puissance[2], puissance[3], tension, (int)batterie);
   envoyerRadio(t);
 }
 
@@ -364,8 +386,8 @@ void stabiliser(float dt) {
 void afficherEtat() {
   dire("Etat %s | IMU %s | calibration %s | roulis %.1f tangage %.1f lacet %.1f",
                 nomEtat(), imuOk ? "OK" : "ERREUR", calibre ? "OK" : "NON", roulis, tangage, lacet);
-  dire("Moteurs %.0f %.0f %.0f %.0f %% | batterie %.2f V (sans signification si non cablee)",
-                puissance[0], puissance[1], puissance[2], puissance[3], tensionBatterie());
+  dire("Moteurs %.0f %.0f %.0f %.0f %% | batterie %.2f V (%s)",
+                puissance[0], puissance[1], puissance[2], puissance[3], tension, nomBatterie());
 }
 
 void afficherAide() {
@@ -396,6 +418,8 @@ void armer() {
   else if (!calibre) refus = "non calibre, tapez cal";
   else if (fabsf(roulis) > ANGLE_MAX_ARMEMENT || fabsf(tangage) > ANGLE_MAX_ARMEMENT)
     refus = "drone incline, posez-le a plat";
+  else if (batterie == BATT_VIDE) refus = "batterie vide, rechargez-la";
+  else if (batterie != BATT_ABSENTE && tension < TENSION_ARMEMENT) refus = "batterie trop faible, rechargez-la";
   if (refus) {
     dire("Armement refuse : %s.", refus);
     return;
@@ -403,6 +427,7 @@ void armer() {
   couperMoteurs();
   armeParRadio = false;
   etat = ARME;
+  if (batterie == BATT_ABSENTE) dire("Attention : batterie non mesuree, aucune protection.");
   dire("ARME. HELICES RETIREES ? Tapez x pour tout couper.");
 }
 
@@ -487,7 +512,8 @@ void lireSerie() {
 //                         "C <numero> <cmd>" commande, renvoyee jusqu'a l'accuse
 // Drone -> application :  "A <numero>"       accuse de reception
 //                         "L <texte>"        message
-//                         "T <etat> <imu> <calibre> <roulis> <tangage> <lacet> <m1..m4> <volts>"
+//                         "T <etat> <imu> <calibre> <roulis> <tangage> <lacet> <m1..m4> <volts> <batterie>"
+//                         batterie : 0 non mesuree, 1 OK, 2 faible, 3 vide
 
 void demarrerWifi() {
   WiFi.mode(WIFI_AP);
@@ -545,6 +571,41 @@ void lireRadio() {
 
 // ---------------------------------------------------------------- Securites
 
+// A l'appel, une batterie vide coupe les moteurs : acceptable au banc, SANS HELICES.
+// En vol, il faudra declencher un atterrissage a la place.
+void surveillerBatterie() {
+  uint32_t t = millis();
+  if (t - derniereMesureBattMs < PERIODE_BATTERIE_MS) return;
+  derniereMesureBattMs = t;
+  if (!BATTERIE_CABLEE) return;
+
+  float v = analogReadMilliVolts(PIN_BATTERIE) * RAPPORT_PONT / 1000.0f;
+  bool absente = v < TENSION_ABSENTE;
+  if (batterie == BATT_ABSENTE || (absente && etat != ARME)) {
+    // Branchement ou debranchement : pas de lissage entre 0 V et 4 V.
+    tension = v;
+    tensionCorrecteMs = t;
+    batterie = absente ? BATT_ABSENTE : BATT_OK;
+    if (absente) return;
+  } else {
+    tension += LISSAGE_BATTERIE * (v - tension);
+  }
+
+  if (tension >= TENSION_VIDE) tensionCorrecteMs = t;
+  if (batterie == BATT_VIDE) {
+    if (tension > TENSION_RECHARGEE) batterie = BATT_OK;
+  } else if (t - tensionCorrecteMs >= DELAI_VIDE_MS) {
+    batterie = BATT_VIDE;
+    dire("BATTERIE VIDE : %.2f V. Rechargez-la.", tension);
+    desarmer("batterie vide");
+  } else if (batterie == BATT_OK && tension < TENSION_FAIBLE) {
+    batterie = BATT_FAIBLE;
+    dire("Batterie faible : %.2f V.", tension);
+  } else if (batterie == BATT_FAIBLE && tension > TENSION_FAIBLE + 0.1f) {
+    batterie = BATT_OK;
+  }
+}
+
 void surveiller() {
   if (etat != ARME) return;
   uint32_t t = millis();
@@ -577,7 +638,7 @@ void pasImu(float dt) {
 void mettreAJourLed() {
   bool allumee;
   if (etat == ARME) allumee = true;                                     // fixe : arme
-  else if (etat == URGENCE || !imuOk || !calibre) allumee = (millis() / 100) % 2;  // rapide : defaut
+  else if (etat == URGENCE || !imuOk || !calibre || batterie == BATT_VIDE) allumee = (millis() / 100) % 2;  // rapide : defaut
   else allumee = (millis() / 1000) % 2;                                 // lent : pret
   digitalWrite(PIN_LED, allumee ? LOW : HIGH);
 }
@@ -602,7 +663,7 @@ void setup() {
   Serial.setTxTimeoutMs(5);  // ne pas bloquer la boucle si l'USB est debranche
 #endif
   delay(1500);
-  dire("\nESP32-C3 MINI DRONE - Firmware V0.4 - ESSAIS SANS HELICES");
+  dire("\nESP32-C3 MINI DRONE - Firmware V0.5 - ESSAIS SANS HELICES");
   if (!pwmOk) dire("ERREUR PWM : armement impossible.");
 
   demarrerWifi();
@@ -639,6 +700,7 @@ void loop() {
     float dt = min((t - dernierPasUs) * 1e-6f, 0.02f);
     dernierPasUs = t;
     pasImu(dt);
+    surveillerBatterie();
     surveiller();
     stabiliser(dt);
     appliquerMoteurs();

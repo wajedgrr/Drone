@@ -1,4 +1,4 @@
-"""Teste le firmware V0.4 sur PC, sans carte. Usage : python firmware/tests/lancer_tests.py
+"""Teste le firmware V0.5 sur PC, sans carte. Usage : python firmware/tests/lancer_tests.py
 
 Necessite g++ (dans le PATH, ou MSYS2 dans C:/msys64/ucrt64).
 """
@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ICI = Path(__file__).resolve().parent
-INO = ICI.parent / "ESP32C3_Drone_V0_4" / "ESP32C3_Drone_V0_4.ino"
+INO = ICI.parent / "ESP32C3_Drone_V0_5" / "ESP32C3_Drone_V0_5.ino"
 
 # Copie de vol, jamais ecrite dans le projet : puissance debridee et integrale active.
 DEBRIDAGE = {

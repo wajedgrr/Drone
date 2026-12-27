@@ -2,7 +2,7 @@
 
 **Hélices retirées pendant toute la fiche.** Arrêtez-vous à la première étape qui échoue.
 
-Firmware : `firmware/ESP32C3_Drone_V0_4`. Câblage : `hardware/wiring/cablage.md`.
+Firmware : `firmware/ESP32C3_Drone_V0_5`. Câblage : `hardware/wiring/cablage.md`.
 
 ## Préparation
 
@@ -46,6 +46,17 @@ Au branchement et au démarrage, **aucun moteur ne doit bouger**. Sinon, vérifi
 | `m4 10` | Arrière gauche | Antihoraire | | |
 
 Si un moteur ne démarre pas, montez jusqu'à 20 %. S'il chauffe, arrêtez.
+
+### Batterie
+
+Mesurez la tension de la batterie avec un multimètre, puis tapez `etat`.
+
+| Essai | Attendu | Résultat |
+|---|---|---|
+| Tension affichée par le drone | À 0,05 V près de celle du multimètre | |
+| USB seul, GPIO0 relié au pont diviseur | `non mesuree` | |
+
+En cas d'écart, corrigez `RAPPORT_PONT` dans le firmware : nouvelle valeur = ancienne valeur × tension du multimètre ÷ tension affichée. **Ne déchargez pas volontairement une batterie LiPo** pour tester les seuils : ils sont vérifiés par les tests sur PC.
 
 ## 4. Stabilisation (batterie branchée, SANS hélices)
 

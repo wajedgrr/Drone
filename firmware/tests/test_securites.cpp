@@ -1,4 +1,4 @@
-// Securites, commandes et sens de reaction du firmware V0.4, avec un faux MPU6050.
+// Securites, commandes et sens de reaction du firmware V0.5, avec un faux MPU6050.
 #include <Arduino.h>
 #include <Wire.h>
 #include <esp_task_wdt.h>
@@ -72,5 +72,22 @@ int main(){
  pq("C 15 m2 10"); run(10); ck("commande Wi-Fi apres armement USB",DUTY[3]==102&&armeParRadio); run(600); ck("puis perte Wi-Fi -> desarme",etat==DESARME);
  udp.tx.clear(); pq("C 16 wifi"); run(10); ck("mot de passe jamais envoye par radio",!recu(motDePasse));
  pq("C 17 cal"); udp.tx.clear(); loop(); int tc=0; for(auto&m:udp.tx)tc+=m[0]=='T'; ck("telemetrie pendant la calibration",tc>=18&&calibre);
+ // ---- batterie
+ auto bat=[&](double v){MV=(int)(v*500);}; auto neuf=[&](double v){bat(0);cmd("desarm");cmd("reset");run(200);bat(v);run(200);};
+ clean(); neuf(0); ck("USB seul : batterie non mesuree",batterie==BATT_ABSENTE); cmd("arm"); ck("USB seul : armement permis avec avertissement",etat==ARME&&has("non mesuree"));
+ neuf(4.0); ck("branchement sans fausse alerte",batterie==BATT_OK&&fabsf(tension-4)<.01);
+ cmd("arm"); ck("4,0 V : armement",etat==ARME);
+ neuf(3.55); cmd("arm"); ck("3,55 V : armement refuse",etat==DESARME&&has("trop faible"));
+ neuf(3.4); ck("3,4 V : faible",batterie==BATT_FAIBLE); cmd("arm"); ck("faible : armement refuse",etat==DESARME);
+ neuf(4.0); cmd("arm"); cmd("stab 15"); Serial.out.clear(); bat(3.4); run(2500); ck("faible en marche : alerte sans coupure",batterie==BATT_FAIBLE&&etat==ARME&&sum()>0&&has("Batterie faible"));
+ Serial.out.clear(); for(int i=0;i<10;i++){bat(i%2?3.47:3.53);run(200);} ck("pas d'alertes repetees autour du seuil",!has("Batterie faible"));
+ neuf(3.9); cmd("arm"); cmd("stab 15"); for(int i=0;i<6;i++){bat(3.0);run(200);bat(3.8);run(600);} ck("creux de 0,2 s : pas de coupure",etat==ARME&&sum()>0&&batterie!=BATT_VIDE);
+ neuf(3.9); cmd("arm"); cmd("stab 15"); bat(3.0); int ms=0; while(etat==ARME&&ms<6000){run(50);ms+=50;} printf("coupure batterie vide en %d ms\n",ms); ck("3,0 V durable : moteurs coupes en moins de 3 s",batterie==BATT_VIDE&&etat==DESARME&&sum()==0&&ms<3000);
+ bat(3.65); run(3000); cmd("arm"); ck("la remontee au repos ne suffit pas",batterie==BATT_VIDE&&etat==DESARME&&has("vide"));
+ bat(4.1); run(3000); cmd("arm"); ck("batterie rechargee : armement",batterie==BATT_OK&&etat==ARME);
+ cmd("stab 15"); bat(0); run(3000); ck("fil de mesure coupe en marche : arret",etat==DESARME&&sum()==0);
+ neuf(4.0); cmd("arm"); cmd("m1 10"); snd("x"); loop(); bat(3.0); run(3000); ck("batterie vide ne leve pas l'arret d'urgence",etat==URGENCE);
+ neuf(3.4); vie(100); udp.tx.clear(); vie(200); ck("etat de la batterie transmis",recu(" 3.40 2"));
+ neuf(4.0);
  printf("chien de garde : intervalle max %.0f ms\n",MAXGAP/1000.); ck("chien de garde nourri < 1000 ms",MAXGAP<1000000);
  printf(fails?"%d ECHEC(S)\n":"TOUT PASSE\n",fails); return fails;}

@@ -6,6 +6,9 @@ import 'package:flutter/foundation.dart';
 
 import 'drone_demo.dart';
 
+/// État de la batterie, dans l'ordre des numéros envoyés par le firmware.
+enum Batterie { nonMesuree, ok, faible, vide }
+
 /// Mesures envoyées par le drone dix fois par seconde.
 class Telemetrie {
   const Telemetrie({
@@ -16,6 +19,7 @@ class Telemetrie {
     required this.tangage,
     required this.lacet,
     required this.moteurs,
+    required this.tension,
     required this.batterie,
   });
 
@@ -26,19 +30,23 @@ class Telemetrie {
   final double tangage;
   final double lacet;
   final List<double> moteurs; // %
-  final double batterie; // V, sans signification si non câblée
+  final double tension; // V
+  final Batterie batterie;
 
   bool get arme => etat == 'ARME';
   bool get urgence => etat == 'URGENCE';
 
-  /// Lit "T etat imu calibre roulis tangage lacet m1 m2 m3 m4 volts".
+  /// Lit "T etat imu calibre roulis tangage lacet m1 m2 m3 m4 volts batterie".
+  /// Le firmware V0.4 n'envoie pas le dernier champ : la batterie est alors non mesurée.
   /// Renvoie null si le message est incomplet ou illisible.
   static Telemetrie? lire(String message) {
     final p = message.split(' ');
-    if (p.length != 12 || p[0] != 'T') return null;
+    if ((p.length != 12 && p.length != 13) || p[0] != 'T') return null;
+    final numero = p.length == 13 ? int.tryParse(p[12]) : 0;
+    if (numero == null || numero < 0 || numero >= Batterie.values.length) return null;
     if (!const ['DESARME', 'ARME', 'URGENCE'].contains(p[1])) return null;
     final n = <double>[];
-    for (final texte in p.skip(4)) {
+    for (final texte in p.sublist(4, 12)) {
       final v = double.tryParse(texte);
       if (v == null || !v.isFinite) return null;
       n.add(v);
@@ -51,7 +59,8 @@ class Telemetrie {
       tangage: n[1],
       lacet: n[2],
       moteurs: n.sublist(3, 7),
-      batterie: n[7],
+      tension: n[7],
+      batterie: Batterie.values[numero],
     );
   }
 }

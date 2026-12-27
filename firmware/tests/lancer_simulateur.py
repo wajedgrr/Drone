@@ -1,4 +1,4 @@
-"""Lance le firmware V0.4 simule sur ce PC, pour essayer l'application sans carte.
+"""Lance le firmware V0.5 simule sur ce PC, pour essayer l'application sans carte.
 
 Usage : python firmware/tests/lancer_simulateur.py            (Ctrl+C pour arreter)
         python firmware/tests/lancer_simulateur.py --compiler sortie.exe

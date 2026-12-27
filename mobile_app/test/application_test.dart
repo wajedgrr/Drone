@@ -8,9 +8,9 @@ class FauxLien extends DroneLink {
   final envoyees = <String>[];
   int arrets = 0;
 
-  void simuler(String etat, {bool imu = true, bool calibre = true}) {
+  void simuler(String etat, {bool imu = true, bool calibre = true, String batterie = '3.90 1'}) {
     liaison = Liaison.connectee;
-    telemetrie = Telemetrie.lire('T $etat ${imu ? 1 : 0} ${calibre ? 1 : 0} 1.5 -2.0 3.0 0 10 0 0 3.90');
+    telemetrie = Telemetrie.lire('T $etat ${imu ? 1 : 0} ${calibre ? 1 : 0} 1.5 -2.0 3.0 0 10 0 0 $batterie');
     notifyListeners();
   }
 
@@ -27,16 +27,24 @@ class FauxLien extends DroneLink {
 void main() {
   group('Télémétrie', () {
     test('message valide', () {
-      final t = Telemetrie.lire('T ARME 1 0 1.5 -2.0 30.1 0 10 20 35 3.95')!;
+      final t = Telemetrie.lire('T ARME 1 0 1.5 -2.0 30.1 0 10 20 35 3.95 2')!;
       expect(t.arme, isTrue);
       expect(t.imuOk, isTrue);
       expect(t.calibre, isFalse);
-      expect([t.roulis, t.tangage, t.lacet, t.batterie], [1.5, -2.0, 30.1, 3.95]);
+      expect([t.roulis, t.tangage, t.lacet, t.tension], [1.5, -2.0, 30.1, 3.95]);
+      expect(t.batterie, Batterie.faible);
       expect(t.moteurs, [0, 10, 20, 35]);
     });
 
+    test('firmware V0.4 : batterie non mesurée', () {
+      expect(Telemetrie.lire('T ARME 1 1 0 0 0 0 0 0 0 3.95')!.batterie, Batterie.nonMesuree);
+    });
+
     test('messages invalides refusés', () {
-      for (final m in ['', 'T', 'T ARME 1 1 1 2 3', 'T VOL 1 1 1 2 3 0 0 0 0 3', 'T ARME 1 1 nan 2 3 0 0 0 0 3']) {
+      for (final m in [
+        'T ARME 1 1 1 2 3 0 0 0 0 3 4',
+        'T ARME 1 1 1 2 3 0 0 0 0 3 x',
+        '', 'T', 'T ARME 1 1 1 2 3', 'T VOL 1 1 1 2 3 0 0 0 0 3', 'T ARME 1 1 nan 2 3 0 0 0 0 3']) {
         expect(Telemetrie.lire(m), isNull, reason: m);
       }
     });
@@ -94,6 +102,49 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsNothing);
       }
+    });
+
+    testWidgets('alertes de batterie', (tester) async {
+      await ouvrir(tester, taille: const Size(400, 1600));
+      final alerte = find.byIcon(Icons.battery_alert);
+      Future<void> tension(String b) async {
+        lien.simuler('DESARME', batterie: b);
+        await tester.pump();
+      }
+
+      await tension('3.90 1');
+      expect(alerte, findsNothing);
+      await tension('0.00 0');
+      expect(alerte, findsNothing);
+      expect(find.text('Non mesurée'), findsOneWidget);
+      await tension('3.45 2');
+      expect(find.textContaining('Batterie faible'), findsOneWidget);
+      await tension('3.10 3');
+      expect(find.textContaining('Batterie vide'), findsOneWidget);
+      await tester.tap(find.text('Armer'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('démo : la batterie se vide et coupe les moteurs', (tester) async {
+      final demo = DroneLink()..demarrerDemo();
+      demo.commander('arm');
+      var faible = false;
+      for (var i = 0; i < 1500 && demo.telemetrie!.batterie != Batterie.vide; i++) {
+        if (i % 50 == 0) demo.commander('stab 15');
+        await tester.pump(const Duration(milliseconds: 100));
+        faible = faible || demo.telemetrie!.batterie == Batterie.faible;
+      }
+      expect(faible, isTrue);
+      expect(demo.telemetrie!.batterie, Batterie.vide);
+      expect(demo.telemetrie!.arme, isFalse);
+      expect(demo.telemetrie!.moteurs, everyElement(0));
+      demo.commander('arm');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(demo.telemetrie!.arme, isFalse);
+      demo.demarrerDemo(); // relancer la démo remet la batterie à neuf
+      expect(demo.telemetrie!.batterie, Batterie.ok);
+      demo.dispose();
     });
 
     testWidgets('arrêt dès le contact du doigt, dans tous les états', (tester) async {
