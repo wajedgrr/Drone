@@ -1,4 +1,4 @@
-"""Teste le firmware V0.3 sur PC, sans carte. Usage : python firmware/tests/lancer_tests.py
+"""Teste le firmware V0.4 sur PC, sans carte. Usage : python firmware/tests/lancer_tests.py
 
 Necessite g++ (dans le PATH, ou MSYS2 dans C:/msys64/ucrt64).
 """
@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ICI = Path(__file__).resolve().parent
-INO = ICI.parent / "ESP32C3_Drone_V0_3" / "ESP32C3_Drone_V0_3.ino"
+INO = ICI.parent / "ESP32C3_Drone_V0_4" / "ESP32C3_Drone_V0_4.ino"
 
 # Copie de vol, jamais ecrite dans le projet : puissance debridee et integrale active.
 DEBRIDAGE = {
@@ -21,11 +21,15 @@ DEBRIDAGE = {
 }
 
 
-def main():
+def trouver_gpp():
     gpp = shutil.which("g++") or shutil.which("g++", path="C:/msys64/ucrt64/bin")
     if not gpp:
         sys.exit("g++ introuvable. Installez MSYS2 (paquet mingw-w64-ucrt-x86_64-gcc).")
-    env = dict(os.environ, PATH=str(Path(gpp).parent) + os.pathsep + os.environ["PATH"])
+    return gpp, dict(os.environ, PATH=str(Path(gpp).parent) + os.pathsep + os.environ["PATH"])
+
+
+def main():
+    gpp, env = trouver_gpp()
 
     code = INO.read_text(encoding="utf-8")
     for avant, apres in DEBRIDAGE.items():

@@ -22,6 +22,8 @@ void delay(uint32_t ms);
 inline void pinMode(int,int){} inline void digitalWrite(int,int){}
 inline bool ledcAttach(int,uint32_t,uint8_t){return true;} inline void ledcWrite(int p,int d){DUTY[p]=d;}
 inline uint32_t analogReadMilliVolts(int){return MV;}
+inline uint32_t esp_random(){static uint32_t x=12345;x=x*1103515245u+12345u;return x>>8;}
+struct String{std::string s;String(const char*c=""):s(c){}size_t length()const{return s.size();}const char*c_str()const{return s.c_str();}};
 struct S{ std::deque<char> in; std::string out; void begin(int){} void setTxTimeoutMs(int){}
  int available(){return in.size();} int read(){char c=in.front();in.pop_front();return c;}
  void println(const char*s){out+=s;out+="\n";}

@@ -1,4 +1,4 @@
-// Stabilisation du firmware V0.3 contre un modele du drone (copie debridee, PC uniquement).
+// Stabilisation du firmware V0.4 contre un modele du drone (copie debridee, PC uniquement).
 #include <Arduino.h>
 #include <Wire.h>
 #include <esp_task_wdt.h>

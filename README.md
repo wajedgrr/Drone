@@ -1,6 +1,6 @@
 # ESP32-C3 Mini Drone
 
-Mini drone à quatre moteurs piloté par un ESP32-C3 : simulation en Python et firmware Arduino.
+Mini drone à quatre moteurs piloté par un ESP32-C3 : simulation en Python, firmware Arduino et application mobile.
 
 **État : essais au banc, sans hélices.** Le firmware est bridé et ne peut pas voler. Il a été testé sur PC, pas encore sur une carte. La simulation utilise des valeurs supposées : elle ne prouve pas que le vrai drone volera.
 
@@ -9,8 +9,9 @@ Mini drone à quatre moteurs piloté par un ESP32-C3 : simulation en Python et f
 | Dossier | Contenu |
 |---|---|
 | `simulation/physics` | Simulation du vol. Version actuelle : `full_drone_simulation_V2_17.py` |
-| `firmware/ESP32C3_Drone_V0_3` | Firmware actuel : MPU6050, sécurités, stabilisation bridée |
-| `firmware/ESP32C3_Drone_V0_2` | Version précédente, sans stabilisation |
+| `firmware/ESP32C3_Drone_V0_4` | Firmware actuel : MPU6050, sécurités, stabilisation bridée, Wi-Fi |
+| `firmware/ESP32C3_Drone_V0_3`, `V0_2` | Versions précédentes, par USB seulement |
+| `mobile_app` | Application Flutter pour les essais au banc |
 | `firmware/tests` | Tests du firmware sur PC |
 | `hardware/wiring/cablage.md` | Brochage et câblage |
 | `documentation/essais_banc.md` | Fiche d'essai à suivre et à remplir |
@@ -30,7 +31,7 @@ Ajoutez `--test` à la dernière commande pour lancer les scénarios de robustes
 ## Firmware
 
 1. Câblez le drone selon `hardware/wiring/cablage.md`.
-2. Ouvrez `ESP32C3_Drone_V0_3.ino` dans l'IDE Arduino (core ESP32 4.0.0, aucune autre bibliothèque).
+2. Ouvrez `ESP32C3_Drone_V0_4.ino` dans l'IDE Arduino (core ESP32 4.0.0, aucune autre bibliothèque).
 3. Choisissez **ESP32C3 Dev Module** et **USB CDC On Boot = Enabled**.
 4. Suivez `documentation/essais_banc.md`.
 
@@ -44,4 +45,4 @@ Tests sur PC, avec g++ installé :
 
 - Remplir la fiche d'essai et remplacer les valeurs supposées par des mesures.
 - Ajouter la mesure d'altitude (ToF, baromètre) et le flux optique.
-- Ajouter la radiocommande et l'arrêt d'urgence sans fil.
+- Ajouter le pilotage en vol à l'application (aujourd'hui : essais au banc seulement).

@@ -1,6 +1,6 @@
 # Câblage
 
-Brochage utilisé par les firmwares V0.2 et V0.3. Vérifiez que votre carte ESP32-C3 sort bien ces broches.
+Brochage utilisé par les firmwares V0.2 à V0.4. Vérifiez que votre carte ESP32-C3 sort bien ces broches.
 
 ## Broches
 

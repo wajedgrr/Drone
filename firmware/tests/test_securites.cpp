@@ -1,4 +1,4 @@
-// Securites, commandes et sens de reaction du firmware V0.3, avec un faux MPU6050.
+// Securites, commandes et sens de reaction du firmware V0.4, avec un faux MPU6050.
 #include <Arduino.h>
 #include <Wire.h>
 #include <esp_task_wdt.h>
@@ -53,5 +53,24 @@ int main(){
  clean(); cmd("arm"); cmd("stab 20"); Wire.ok=false; run(30); ck("panne IMU coupe la stabilisation",sum()==0&&etat==URGENCE);
  clean(); cmd("arm"); cmd("stab 20"); Wire.roll=60; run(1500); ck("renversement coupe la stabilisation",sum()==0&&etat==URGENCE);
  clean(); cmd("arm"); cmd("stab 20"); cmd("desarm"); run(50); cmd("arm"); run(50); ck("rearmer ne relance pas les moteurs",sum()==0&&etat==ARME);
+ // ---- liaison Wi-Fi
+ auto pq=[&](const char*x){udp.rx.push_back(x);}; auto recu=[&](const char*x){for(auto&m:udp.tx)if(m.find(x)!=std::string::npos)return true;return false;};
+ auto vie=[&](int ms){for(int i=0;i<ms;i+=100){pq("H");run(100);}};
+ clean(); udp.tx.clear(); ck("mot de passe aleatoire de 10 caracteres",wifiOk&&strlen(motDePasse)==10);
+ run(300); ck("rien d'emis sans application",udp.tx.empty());
+ pq("bonjour"); run(300); ck("paquet inconnu ignore",udp.tx.empty()&&!clientConnu);
+ vie(1000); int nt=0; for(auto&m:udp.tx)nt+=m.rfind("T DESARME 1 1",0)==0; ck("telemetrie a 10 Hz",nt>=9&&nt<=11);
+ pq("C 1 arm"); run(10); ck("armement par Wi-Fi + accuse",etat==ARME&&armeParRadio&&recu("A 1")&&recu("L ARME"));
+ pq("C 2 m1 10"); run(10); ck("moteur par Wi-Fi",DUTY[1]==102); vie(400); ck("reste arme avec presence",etat==ARME);
+ run(380); ck("encore arme avant 0,5 s de silence",etat==ARME); run(130); ck("silence > 0,5 s -> desarme",etat==DESARME&&sum()==0);
+ pq("C 3 arm"); run(10); pq("C 4 m1 10"); run(10); pq("C 5 desarm"); run(10); pq("C 5 desarm"); udp.tx.clear(); pq("C 5 desarm"); run(10); ck("doublon : accuse mais non execute",recu("A 5")&&etat==DESARME);
+ pq("C 6 arm"); run(10); pq("C 7 desarm"); run(5); pq("C 7 arm"); run(5); ck("meme numero jamais rejoue",etat==DESARME);
+ pq("C 8 arm"); run(10); pq("C 9 stab 20"); run(50); pq("X"); loop(); ck("X coupe en une boucle",etat==URGENCE&&sum()==0);
+ pq("C 10 arm"); run(10); ck("armement refuse en urgence (Wi-Fi)",etat==URGENCE); pq("C 11 reset"); run(10); ck("reset par Wi-Fi",etat==DESARME);
+ pq("C 12"); pq("C"); pq("C x arm"); pq("C 13 "); pq(std::string(200,'A').c_str()); pq(("C 14 "+std::string(200,'m')).c_str()); run(20); ck("paquets mal formes sans effet",etat==DESARME&&sum()==0);
+ cmd("arm"); ck("armement USB",etat==ARME&&!armeParRadio); run(2000); ck("USB : pas de coupure sans Wi-Fi",etat==ARME);
+ pq("C 15 m2 10"); run(10); ck("commande Wi-Fi apres armement USB",DUTY[3]==102&&armeParRadio); run(600); ck("puis perte Wi-Fi -> desarme",etat==DESARME);
+ udp.tx.clear(); pq("C 16 wifi"); run(10); ck("mot de passe jamais envoye par radio",!recu(motDePasse));
+ pq("C 17 cal"); udp.tx.clear(); loop(); int tc=0; for(auto&m:udp.tx)tc+=m[0]=='T'; ck("telemetrie pendant la calibration",tc>=18&&calibre);
  printf("chien de garde : intervalle max %.0f ms\n",MAXGAP/1000.); ck("chien de garde nourri < 1000 ms",MAXGAP<1000000);
  printf(fails?"%d ECHEC(S)\n":"TOUT PASSE\n",fails); return fails;}

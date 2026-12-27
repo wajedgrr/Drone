@@ -2,7 +2,7 @@
 
 **Hélices retirées pendant toute la fiche.** Arrêtez-vous à la première étape qui échoue.
 
-Firmware : `firmware/ESP32C3_Drone_V0_3`. Câblage : `hardware/wiring/cablage.md`.
+Firmware : `firmware/ESP32C3_Drone_V0_4`. Câblage : `hardware/wiring/cablage.md`.
 
 ## Préparation
 
@@ -60,7 +60,20 @@ Tapez `arm`, puis `stab 15`, et inclinez le drone à la main.
 
 **Une réaction inversée = ne jamais monter les hélices** avant correction.
 
-## 5. Mesures pour la suite
+## 5. Application (SANS hélices)
+
+Voir `mobile_app/README.md`. Commencez sans batterie.
+
+| Essai | Attendu | Résultat |
+|---|---|---|
+| Connexion au Wi-Fi MiniDrone, puis **Se connecter** | « Prêt, désarmé » | |
+| Incliner le drone | L'horizon suit | |
+| Armer, puis **ARRÊT D'URGENCE** | « Arrêt d'urgence actif » | |
+| Lever l'arrêt, armer, couper le Wi-Fi du téléphone | Désarmement en 0,5 s (message par USB) | |
+| Armer, puis quitter l'application | Désarmement | |
+| Avec la batterie : essai d'un moteur, puis arrêt d'urgence | Le moteur s'arrête aussitôt | |
+
+## 6. Mesures pour la suite
 
 La simulation utilise des valeurs supposées. Elles sont à remplacer par les vôtres.
 

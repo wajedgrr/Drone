@@ -1,0 +1,248 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+/// Mesures envoyées par le drone dix fois par seconde.
+class Telemetrie {
+  const Telemetrie({
+    required this.etat,
+    required this.imuOk,
+    required this.calibre,
+    required this.roulis,
+    required this.tangage,
+    required this.lacet,
+    required this.moteurs,
+    required this.batterie,
+  });
+
+  final String etat; // DESARME, ARME ou URGENCE
+  final bool imuOk;
+  final bool calibre;
+  final double roulis;
+  final double tangage;
+  final double lacet;
+  final List<double> moteurs; // %
+  final double batterie; // V, sans signification si non câblée
+
+  bool get arme => etat == 'ARME';
+  bool get urgence => etat == 'URGENCE';
+
+  /// Lit "T etat imu calibre roulis tangage lacet m1 m2 m3 m4 volts".
+  /// Renvoie null si le message est incomplet ou illisible.
+  static Telemetrie? lire(String message) {
+    final p = message.split(' ');
+    if (p.length != 12 || p[0] != 'T') return null;
+    if (!const ['DESARME', 'ARME', 'URGENCE'].contains(p[1])) return null;
+    final n = <double>[];
+    for (final texte in p.skip(4)) {
+      final v = double.tryParse(texte);
+      if (v == null || !v.isFinite) return null;
+      n.add(v);
+    }
+    return Telemetrie(
+      etat: p[1],
+      imuOk: p[2] == '1',
+      calibre: p[3] == '1',
+      roulis: n[0],
+      tangage: n[1],
+      lacet: n[2],
+      moteurs: n.sublist(3, 7),
+      batterie: n[7],
+    );
+  }
+}
+
+enum Liaison { arretee, recherche, connectee }
+
+class _Commande {
+  _Commande(this.numero, this.texte);
+  final int numero;
+  final String texte;
+  int essais = 0;
+}
+
+/// Liaison UDP avec le drone.
+///
+/// Envoie un signal de présence toutes les 100 ms : s'il s'arrête, le drone se désarme seul.
+class DroneLink extends ChangeNotifier {
+  static const adresseParDefaut = '192.168.4.1';
+  static const portParDefaut = 4210;
+  static const _periode = Duration(milliseconds: 100);
+  static const _delaiPerte = Duration(milliseconds: 1500);
+  static const _essaisMax = 10;
+
+  RawDatagramSocket? _prise;
+  InternetAddress? _adresse;
+  int _port = portParDefaut;
+  Timer? _minuterie;
+  final _horloge = Stopwatch()..start();
+  Duration _derniereReception = Duration.zero;
+  int _numero = DateTime.now().millisecondsSinceEpoch % 1000000000;
+  final List<_Commande> _file = [];
+  bool _arretDemande = false;
+  int _session = 0;
+
+  Liaison liaison = Liaison.arretee;
+  Telemetrie? telemetrie;
+  final List<String> journal = [];
+
+  bool get connecte => liaison == Liaison.connectee;
+
+  /// Vrai tant que le drone n'a pas confirmé l'arrêt d'urgence.
+  bool get arretEnAttente => _arretDemande;
+
+  Future<void> connecter({String adresse = adresseParDefaut, int port = portParDefaut}) async {
+    deconnecter();
+    final session = ++_session;
+    final ip = InternetAddress.tryParse(adresse.trim());
+    if (ip == null || ip.type != InternetAddressType.IPv4) {
+      _noter('Adresse invalide : $adresse');
+      notifyListeners();
+      return;
+    }
+    try {
+      final prise = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      if (session != _session) {
+        prise.close(); // déconnecté entre-temps
+        return;
+      }
+      _prise = prise;
+      _adresse = ip;
+      _port = port;
+      prise.listen((e) {
+        if (e == RawSocketEvent.read) _recevoir();
+      }, onError: (Object _) {});
+      liaison = Liaison.recherche;
+      _minuterie = Timer.periodic(_periode, (_) => _battre());
+      _battre();
+    } on SocketException catch (e) {
+      _noter('Réseau indisponible : ${e.message}');
+    }
+    notifyListeners();
+  }
+
+  /// Coupe la liaison. Le drone est désarmé s'il était armé.
+  void deconnecter() {
+    _session++;
+    if (_prise != null && (telemetrie?.arme ?? false)) {
+      final numero = ++_numero;
+      for (var i = 0; i < 3; i++) {
+        _envoyer('C $numero desarm');
+      }
+    }
+    _minuterie?.cancel();
+    _minuterie = null;
+    _prise?.close();
+    _prise = null;
+    _file.clear();
+    _arretDemande = false;
+    telemetrie = null;
+    liaison = Liaison.arretee;
+    notifyListeners();
+  }
+
+  /// Envoie une commande du firmware ("arm", "m1 10"...). Ignorée hors liaison ou pendant un arrêt.
+  bool commander(String texte) {
+    if (!connecte || _arretDemande) return false;
+    final c = _Commande(++_numero, texte);
+    _file.add(c);
+    if (_file.length == 1) _essayer(c);
+    return true;
+  }
+
+  /// Arrêt d'urgence : annule les commandes en attente et insiste jusqu'à confirmation du drone.
+  void arretUrgence() {
+    if (_prise == null) return;
+    _file.clear();
+    _arretDemande = true;
+    for (var i = 0; i < 3; i++) {
+      _envoyer('X');
+    }
+    notifyListeners();
+  }
+
+  void _battre() {
+    if (_arretDemande) {
+      // Pas de signal de présence : même si X se perd, le drone se désarme.
+      _envoyer('X');
+    } else {
+      _envoyer('H');
+      if (_file.isNotEmpty) _essayer(_file.first);
+    }
+    if (connecte && _horloge.elapsed - _derniereReception > _delaiPerte) {
+      liaison = Liaison.recherche;
+      telemetrie = null;
+      _file.clear();
+      _noter('Liaison perdue');
+      notifyListeners();
+    }
+  }
+
+  void _essayer(_Commande c) {
+    if (c.essais >= _essaisMax) {
+      _file.remove(c);
+      _noter('Sans réponse : ${c.texte}');
+      notifyListeners();
+      return;
+    }
+    c.essais++;
+    _envoyer('C ${c.numero} ${c.texte}');
+  }
+
+  void _envoyer(String message) {
+    try {
+      _prise?.send(ascii.encode(message), _adresse!, _port);
+    } on SocketException {
+      // Réseau coupé : la perte de liaison sera signalée par le délai.
+    }
+  }
+
+  void _recevoir() {
+    var change = false;
+    for (Datagram? d = _prise?.receive(); d != null; d = _prise?.receive()) {
+      if (d.address.address != _adresse?.address || d.port != _port) continue;
+      change = _traiter(ascii.decode(d.data, allowInvalid: true)) || change;
+    }
+    if (change) notifyListeners();
+  }
+
+  bool _traiter(String message) {
+    if (message.startsWith('T ')) {
+      final t = Telemetrie.lire(message);
+      if (t == null) return false;
+      telemetrie = t;
+      _derniereReception = _horloge.elapsed;
+      if (t.urgence) _arretDemande = false;
+      if (liaison != Liaison.connectee) {
+        liaison = Liaison.connectee;
+        _noter('Drone connecté');
+      }
+      return true;
+    }
+    if (message.startsWith('L ')) {
+      _noter(message.substring(2));
+      return true;
+    }
+    if (message.startsWith('A ')) {
+      final numero = int.tryParse(message.substring(2));
+      if (_file.isNotEmpty && _file.first.numero == numero) {
+        _file.removeAt(0);
+        if (_file.isNotEmpty) _essayer(_file.first);
+      }
+    }
+    return false;
+  }
+
+  void _noter(String texte) {
+    journal.insert(0, texte);
+    if (journal.length > 50) journal.removeLast();
+  }
+
+  @override
+  void dispose() {
+    deconnecter();
+    super.dispose();
+  }
+}
