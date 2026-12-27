@@ -1,4 +1,4 @@
-// Securites, commandes et sens de reaction du firmware V0.7, avec un faux MPU6050.
+// Securites, commandes et sens de reaction du firmware V0.8, avec un faux MPU6050.
 #include <Arduino.h>
 #include <Wire.h>
 #include <esp_task_wdt.h>

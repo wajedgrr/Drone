@@ -1,6 +1,6 @@
-// ESP32-C3 MINI DRONE - Firmware V0.7
+// ESP32-C3 MINI DRONE - Firmware V0.8
 // Banc d'essai SANS HELICES : stabilisation bridee, liaison Wi-Fi avec l'application
-// mobile, protection de la batterie, pilotage aux manettes (gaz brides).
+// mobile, protection de la batterie, pilotage aux manettes (gaz brides), altitude (VL53L1X).
 // La puissance est bridee : ce firmware ne peut pas faire voler le drone.
 // Validez d'abord les signes des angles et l'ordre des moteurs (voir "aide").
 //
@@ -21,6 +21,7 @@
 #include <Preferences.h>
 #include <stdarg.h>
 #include <esp_task_wdt.h>
+#include "vl53l1x.h"
 
 // ---------------------------------------------------------------- Brochage
 const int PIN_MOTEUR[4] = {1, 3, 4, 7};  // avant G, avant D, arriere D, arriere G
@@ -76,6 +77,17 @@ const uint32_t DELAI_VIDE_MS = 1000;    // ignore les creux dus aux moteurs
 const uint32_t PERIODE_BATTERIE_MS = 50;
 const float LISSAGE_BATTERIE = 0.1f;    // environ 0,5 s
 
+// ---------------------------------------------------------------- Altitude (VL53L1X, facultatif)
+const uint32_t PERIODE_TOF_MS = 10;          // interrogation ; une mesure arrive toutes les 55 ms
+const float PORTEE_TOF = 3.5f;               // m
+const float ECART_TOF_MAX = 0.12f;           // m, au-dela la mesure est douteuse
+const int TOF_CONFIRMATIONS = 4;             // mesures douteuses mais d'accord entre elles : on les croit
+const int TOF_FIGEES_MAX = 10;               // mesures identiques au millimetre pres : capteur bloque
+const uint32_t DELAI_TOF_MS = 400;           // sans mesure valable : altitude perdue
+const float HAUTEUR_CAPTEUR_MAX = 0.15f;     // m, entre le capteur et le sol, drone pose
+const float ALTITUDE_MIN = 0.3f, ALTITUDE_MAX = 2.5f;  // m, altitudes tenues
+const float MONTEE_PILOTE_MAX = 0.5f;        // m/s, manette gauche en butee
+
 // ---------------------------------------------------------------- Atterrissage automatique
 // false : au banc, SANS HELICES. Batterie vide ou liaison perdue = arret immediat des moteurs.
 // true  : en vol. Les memes defauts declenchent une descente. A n'activer qu'apres les essais au banc.
@@ -85,7 +97,7 @@ const float DESCENTE_MAX = 1.0f;             // m/s, si le sol tarde
 const uint32_t DELAI_DESCENTE_MS = 6000;     // ensuite, la descente accelere peu a peu
 const uint32_t DELAI_INSISTER_MS = 12000;    // toujours en l'air : l'estimation est fausse, on force la descente
 const uint32_t DUREE_ATTERRISSAGE_MS = 60000;  // coupure de secours
-const float SEUIL_SOL = 0.15f;               // g portes par autre chose que les helices = le sol
+const float SEUIL_SOL = 0.20f;               // g portes par autre chose que les helices = le sol
 const uint32_t DELAI_SOL_MS = 400;
 
 // ---------------------------------------------------------------- Stabilisation
@@ -98,6 +110,10 @@ const float KI_ATT = 0.0f, KI_LACET = 0.0f;
 const float I_MAX_ATT = 20.0f, I_MAX_LACET = 5.0f;  // rad/s^2
 const float INERTIE[3] = {0.00012f, 0.00012f, 0.00020f};  // kg.m^2
 const float POUSSEE_MAX = 0.35f;                    // N par moteur a 100 %
+// Poussee = (puissance / 100) ^ EXPOSANT_POUSSEE. A mesurer sur les vrais moteurs :
+// 1 = proportionnelle, 2 = carre. Trop grand, il ferait croire au sol pendant la descente ;
+// 1 reste sur dans les tests avec des moteurs de 0,85 a 2.
+const float EXPOSANT_POUSSEE = 1.0f;
 const float DEMI_ECART = 0.0389f;                   // m, bras de 55 mm / racine(2)
 const float RATIO_LACET = 0.012f;                   // m, couple / poussee
 const float COTE_X[4] = {1, 1, -1, -1};             // +1 = avant
@@ -137,11 +153,25 @@ float integrale[3] = {0, 0, 0};  // rad/s^2
 bool atterrissage = false;
 uint32_t debutAtterrissageMs = 0;
 uint32_t dernierEnAirMs = 0;
+uint32_t dernierLoinMs = 0;  // dernier instant ou le capteur voyait le drone au-dessus du sol
 float graviteCalib = 1.0f;  // norme mesuree a la calibration
-float rapportPoussee = 0;   // g obtenus par (gaz / 100)^2, appris en vol
+float rapportPoussee = 0;   // g a 100 % de gaz, appris en vol
 float vitesseVerticale = 0; // m/s, estimee par l'accelerometre seul
 float poidsMesure = 1.0f;   // g, moyenne en vol : corrige la derive de l'accelerometre
-float integraleDescente = 0;
+float integraleVerticale = 0;
+
+bool altitudeOk = false;        // le capteur donne une mesure recente et coherente
+float altitude = 0;             // m, 0 = pose au sol
+float hauteurCapteur = 0;       // m, lue drone pose, a l'armement
+float derniereDistance = -1;    // m
+int tofDouteuses = 0;
+float altitudeDouteuse = 0;
+int tofFigees = 0;
+uint32_t dernierTofMs = 0;      // interrogation
+uint32_t derniereAltitudeMs = 0;  // mesure acceptee
+bool tenueAltitude = false;     // les gaz sont regles par le drone
+float altitudeVoulue = 0;       // m
+float monteeDemandee = 0;       // m/s
 float porteeSol = 0;        // g, ecart lisse entre la mesure et la poussee attendue
 float biais[3] = {0, 0, 0};
 float gyro[3];   // deg/s, biais retire
@@ -209,8 +239,9 @@ void envoyerTelemetrie() {
   if (millis() - derniereTelemetrieMs < PERIODE_TELEMETRIE_MS) return;
   derniereTelemetrieMs = millis();
   char t[128];
-  snprintf(t, sizeof(t), "T %s %d %d %.1f %.1f %.1f %.0f %.0f %.0f %.0f %.2f %d", nomEtat(), imuOk, calibre,
-           roulis, tangage, lacet, puissance[0], puissance[1], puissance[2], puissance[3], tension, (int)batterie);
+  snprintf(t, sizeof(t), "T %s %d %d %.1f %.1f %.1f %.0f %.0f %.0f %.0f %.2f %d %d %d", nomEtat(), imuOk, calibre,
+           roulis, tangage, lacet, puissance[0], puissance[1], puissance[2], puissance[3], tension, (int)batterie,
+           altitudeOk ? (int)lroundf(altitude * 100) : -1, tenueAltitude);
   envoyerRadio(t);
 }
 
@@ -226,8 +257,9 @@ void appliquerMoteurs() {
 }
 
 void couperMoteurs() {
-  modeStab = modePilote = gazDebloques = atterrissage = false;
-  rapportPoussee = vitesseVerticale = porteeSol = integraleDescente = 0;
+  modeStab = modePilote = gazDebloques = atterrissage = tenueAltitude = false;
+  monteeDemandee = 0;
+  rapportPoussee = vitesseVerticale = porteeSol = integraleVerticale = 0;
   poidsMesure = 1.0f;
   gaz = gazDemande = 0;
   cibleRoulis = cibleTangage = vitesseLacet = accelLacet = 0;
@@ -395,7 +427,7 @@ void mettreAJourAngles(float dt) {
 // Transforme les manettes en cibles progressives pour la stabilisation.
 void suivreManettes(float dt) {
   if (etat != ARME || !modePilote) return;
-  if (!atterrissage) gaz = min(gazDemande, gaz + GAZ_MAX / DUREE_MONTEE_GAZ * dt);
+  if (!atterrissage && !tenueAltitude) gaz = min(gazDemande, gaz + GAZ_MAX / DUREE_MONTEE_GAZ * dt);
   float k = dt / (0.1f + dt);
   cibleRoulis += k * (roulisDemande - cibleRoulis);
   cibleTangage += k * (tangageDemande - cibleTangage);
@@ -407,34 +439,115 @@ void suivreManettes(float dt) {
 
 // ---------------------------------------------------------------- Atterrissage
 
+// Part de la poussee maximale (0 a 1) pour une puissance en %, et l'inverse.
+float pousseeRelative(float p) {
+  return powf(max(0.0f, p) / 100.0f, EXPOSANT_POUSSEE);
+}
+
+float puissancePour(float part) {
+  return 100.0f * powf(max(0.0f, part), 1.0f / EXPOSANT_POUSSEE);
+}
+
+// Regle les gaz pour atteindre une vitesse verticale (m/s).
+void reglerPoussee(float vitesse, float gain, float mini, float inclinaison, float dt) {
+  float ecart = vitesse - vitesseVerticale;
+  integraleVerticale = constrain(integraleVerticale + 0.1f * ecart * dt, -0.3f, 0.3f);
+  float pousseeVoulue = poidsMesure * constrain(1.0f + gain * ecart + integraleVerticale, mini, 1.25f);  // en poids du drone
+  gaz = min((float)GAZ_MAX, puissancePour(pousseeVoulue / (inclinaison * rapportPoussee)));
+}
+
+void tenirAltitude(float inclinaison, float dt) {
+  // La consigne ne s'eloigne pas du drone, sinon il la rattraperait d'un coup.
+  altitudeVoulue = constrain(altitudeVoulue + monteeDemandee * dt, altitude - 0.4f, altitude + 0.4f);
+  altitudeVoulue = constrain(altitudeVoulue, ALTITUDE_MIN, ALTITUDE_MAX);
+  bool enButee = (monteeDemandee > 0 && altitudeVoulue >= ALTITUDE_MAX) || (monteeDemandee < 0 && altitudeVoulue <= ALTITUDE_MIN);
+  reglerPoussee(constrain((enButee ? 0 : monteeDemandee) + 1.2f * (altitudeVoulue - altitude), -0.6f, 0.6f), 0.25f, 0.65f, inclinaison, dt);
+}
+
+void finirVol(const char *raison);
+
+// Lit le capteur et corrige l'altitude, la vitesse et le poids estimes.
+void suivreAltitude() {
+  uint32_t t = millis();
+  if (t - dernierTofMs < PERIODE_TOF_MS) return;
+  dernierTofMs = t;
+  float d = 0;
+  int lu = lireTof(&d);
+  if (lu == 1) {
+    tofFigees = d == derniereDistance ? tofFigees + 1 : 0;
+    derniereDistance = d;
+  }
+  // En mouvement, deux mesures identiques au millimetre pres trahissent deja un capteur bloque.
+  bool figee = tofFigees >= (fabsf(vitesseVerticale) > 0.2f ? 1 : TOF_FIGEES_MAX);
+  if (lu == 1 && d < PORTEE_TOF && !figee) {
+    const float RADIAN = (float)DEG_TO_RAD;
+    float z = d * cosf(roulis * RADIAN) * cosf(tangage * RADIAN) - hauteurCapteur;
+    bool enVol = etat == ARME && modePilote && gaz >= 10.0f;
+    bool accepte = altitudeOk && fabsf(z - altitude) < ECART_TOF_MAX;
+    if (accepte && enVol) {
+      // Observateur : l'accelerometre predit, le capteur corrige.
+      float e = z - altitude;
+      altitude += 0.40f * e;
+      vitesseVerticale += 1.0f * e;
+      poidsMesure = constrain(poidsMesure - 0.08f * e, 0.90f, 1.10f);
+    } else if (!accepte && tofFigees < 3) {
+      // Objet sous le drone, ou premiere mesure : il en faut plusieurs d'accord.
+      tofDouteuses = fabsf(z - altitudeDouteuse) < 0.15f ? tofDouteuses + 1 : 1;
+      altitudeDouteuse = z;
+      if (tofDouteuses >= TOF_CONFIRMATIONS) {
+        altitudeVoulue += z - altitude;  // le sol a change de hauteur, pas le drone
+        altitude = z;
+        accepte = true;
+      }
+    } else if (accepte) {
+      altitude = z;
+    }
+    if (accepte) {
+      altitudeOk = true;
+      tofDouteuses = 0;
+      derniereAltitudeMs = t;
+    }
+  }
+  if (altitudeOk && t - derniereAltitudeMs > DELAI_TOF_MS) {
+    altitudeOk = false;
+    dire("Altitude perdue.");
+    if (tenueAltitude) finirVol("altitude perdue");
+  }
+}
+
 // Sans capteur d'altitude, l'accelerometre donne deux choses utiles : la force des helices
 // (donc les gaz qui compensent le poids, meme si la batterie faiblit) et la variation de vitesse.
 void suivreVerticale(float dt) {
-  if (etat != ARME || !modePilote) return;
-  if (gaz < 10.0f) {
-    rapportPoussee = vitesseVerticale = 0;
-    poidsMesure = 1.0f;
+  if (etat != ARME || !modePilote || gaz < 10.0f) {
+    if (!atterrissage) rapportPoussee = vitesseVerticale = 0;
+    if (!atterrissage) poidsMesure = 1.0f;
     return;
   }
   const float RADIAN = (float)DEG_TO_RAD;
   const float inclinaison = cosf(roulis * RADIAN) * cosf(tangage * RADIAN);
   const float g = accel[2] / graviteCalib;
-  const float g2 = (gaz / 100.0f) * (gaz / 100.0f);
+  const float part = pousseeRelative(gaz);
   vitesseVerticale += (g * inclinaison - poidsMesure) * 9.81f * dt;
+  altitude += vitesseVerticale * dt;
 
   if (!atterrissage) {
     // Altitude bornee = acceleration moyenne nulle : la moyenne est le poids vu par le capteur.
-    poidsMesure = constrain(poidsMesure + dt / 15.0f * (g * inclinaison - poidsMesure), 0.95f, 1.05f);
-    // Une erreur de vitesse s'oublie en 3 s ; pendant la descente, il ne faut plus rien oublier.
-    vitesseVerticale -= vitesseVerticale * dt / 3.0f;
-    rapportPoussee = rapportPoussee > 0 ? rapportPoussee + dt / 0.5f * (g / g2 - rapportPoussee) : g / g2;
+    // Inutile avec le capteur d'altitude, qui corrige directement la vitesse et le poids.
+    if (!altitudeOk) {
+      poidsMesure = constrain(poidsMesure + dt / 15.0f * (g * inclinaison - poidsMesure), 0.95f, 1.05f);
+      // Une erreur de vitesse s'oublie en 3 s ; pendant la descente, il ne faut plus rien oublier.
+      vitesseVerticale -= vitesseVerticale * dt / 3.0f;
+    }
+    rapportPoussee = rapportPoussee > 0 ? rapportPoussee + dt / (tenueAltitude ? 5.0f : 0.5f) * (g / part - rapportPoussee) : g / part;
+    if (tenueAltitude) tenirAltitude(inclinaison, dt);
     return;
   }
 
   uint32_t duree = millis() - debutAtterrissageMs;
-  porteeSol += dt / 0.1f * (g - rapportPoussee * g2 - porteeSol);
+  porteeSol += dt / 0.1f * (g - rapportPoussee * part - porteeSol);
   if (porteeSol < SEUIL_SOL) dernierEnAirMs = millis();
-  if (millis() - dernierEnAirMs > DELAI_SOL_MS) {
+  // Le capteur voit le sol loin : il faut une preuve plus longue pour couper.
+  if (millis() - dernierEnAirMs > (altitudeOk && altitude > 0.25f ? 4 * DELAI_SOL_MS : DELAI_SOL_MS)) {
     desarmer("atterri");
     return;
   }
@@ -442,14 +555,23 @@ void suivreVerticale(float dt) {
     desarmer("fin du delai d'atterrissage");
     return;
   }
+  if (altitudeOk) {
+    // Descente mesuree, de plus en plus lente pres du sol.
+    float vers = -constrain(0.8f * altitude, 0.2f, DESCENTE);
+    if (altitude > 0.05f || fabsf(vitesseVerticale) > 0.15f) dernierLoinMs = millis();
+    if (millis() - dernierLoinMs > DELAI_SOL_MS) {
+      desarmer("atterri");
+      return;
+    }
+    reglerPoussee(vers, 0.25f, 0.65f, inclinaison, dt);
+    return;
+  }
+  dernierLoinMs = millis();
   float cible = -DESCENTE;
   if (duree > DELAI_DESCENTE_MS) cible = max(-DESCENTE_MAX, cible - 0.15f * (duree - DELAI_DESCENTE_MS) / 1000.0f);
   if (duree > DELAI_INSISTER_MS) cible -= 0.2f * (duree - DELAI_INSISTER_MS) / 1000.0f;
   // Au sol la vitesse reste nulle : l'integrale baisse alors les gaz jusqu'a la detection.
-  float ecart = cible - vitesseVerticale;
-  integraleDescente = constrain(integraleDescente + 0.1f * ecart * dt, -0.3f, 0.15f);
-  float pousseeVoulue = poidsMesure * constrain(1.0f + 0.15f * ecart + integraleDescente, 0.65f, 1.15f);
-  gaz = min((float)GAZ_MAX, 100.0f * sqrtf(pousseeVoulue / (inclinaison * rapportPoussee)));
+  reglerPoussee(cible, 0.15f, 0.65f, inclinaison, dt);
 }
 
 // Defaut ou depart du pilote : descente en vol, arret immediat au banc ou moteurs arretes.
@@ -461,6 +583,8 @@ void finirVol(const char *raison) {
   if (atterrissage) return;
   atterrissage = true;
   debutAtterrissageMs = dernierEnAirMs = millis();
+  dernierLoinMs = millis();
+  tenueAltitude = false;
   porteeSol = 0;
   roulisDemande = tangageDemande = lacetDemande = 0;
   dire("ATTERRISSAGE AUTOMATIQUE : %s", raison);
@@ -483,9 +607,9 @@ void stabiliser(float dt) {
     couple[i] = INERTIE[i] * (acceleration[i] + kp[i] * e[i] + kd[i] * (vitesse[i] - gyro[i]) * RADIAN + integrale[i]);
   }
 
-  // Poussee commune et correction de chaque moteur, en newtons (poussee ~ puissance^2).
-  const float base = POUSSEE_MAX * (gaz / 100.0f) * (gaz / 100.0f);
-  const float haut = POUSSEE_MAX * (PUISSANCE_STAB_MAX / 100.0f) * (PUISSANCE_STAB_MAX / 100.0f);
+  // Poussee commune et correction de chaque moteur, en newtons.
+  const float base = POUSSEE_MAX * pousseeRelative(gaz);
+  const float haut = POUSSEE_MAX * pousseeRelative(PUISSANCE_STAB_MAX);
   float corr[4], echelle = 1.0f;
   for (int m = 0; m < 4; m++) {
     corr[m] = couple[0] * COTE_Y[m] / (4 * DEMI_ECART) - couple[1] * COTE_X[m] / (4 * DEMI_ECART)
@@ -495,7 +619,7 @@ void stabiliser(float dt) {
     if (base + corr[m] < 0) echelle = min(echelle, base / -corr[m]);
   }
   for (int m = 0; m < 4; m++) {
-    puissance[m] = 100.0f * sqrtf(max(0.0f, base + echelle * corr[m]) / POUSSEE_MAX);
+    puissance[m] = puissancePour((base + echelle * corr[m]) / POUSSEE_MAX);
   }
 
   // Pas d'integration quand les moteurs saturent.
@@ -508,11 +632,18 @@ void stabiliser(float dt) {
 
 // ---------------------------------------------------------------- Commandes
 
+void demarrerAltitude() {
+  altitudeOk = false;
+  dire(initialiserTof() ? "Capteur d'altitude : VL53L1X" : "Capteur d'altitude : absent");
+}
+
 void afficherEtat() {
   dire("Etat %s | IMU %s | calibration %s | roulis %.1f tangage %.1f lacet %.1f",
                 nomEtat(), imuOk ? "OK" : "ERREUR", calibre ? "OK" : "NON", roulis, tangage, lacet);
   dire("Moteurs %.0f %.0f %.0f %.0f %% | batterie %.2f V (%s)",
                 puissance[0], puissance[1], puissance[2], puissance[3], tension, nomBatterie());
+  if (altitudeOk) dire("Altitude %.2f m", altitude);
+  else dire("Altitude inconnue (%s)", tofPresent ? "aucune mesure valable" : "capteur absent");
 }
 
 void afficherAide() {
@@ -552,6 +683,10 @@ void armer() {
   }
   couperMoteurs();
   armeParRadio = false;
+  // Drone pose : ce que voit le capteur est sa hauteur au-dessus du sol.
+  hauteurCapteur = tofPresent && derniereDistance > 0 && derniereDistance < HAUTEUR_CAPTEUR_MAX ? derniereDistance : 0;
+  altitudeOk = false;
+  tofDouteuses = 0;
   etat = ARME;
   if (batterie == BATT_ABSENTE) dire("Attention : batterie non mesuree, aucune protection.");
   dire("ARME. HELICES RETIREES ? Tapez x pour tout couper.");
@@ -585,6 +720,7 @@ void executer(const char *c) {
       calibre = false;
       imuOk = initialiserImu();
       if (imuOk) calibrer();
+      demarrerAltitude();
       dernierPasUs = micros();
     }
   } else if (!strcmp(c, "pilote")) {
@@ -598,6 +734,16 @@ void executer(const char *c) {
       dernieresManettesMs = millis();
       modeStab = modePilote = true;
       dire("Pilotage : gaz brides a %d %%", GAZ_MAX);
+    }
+  } else if (!strcmp(c, "tenir")) {
+    if (etat != ARME || !modePilote || rapportPoussee <= 0) dire("Refuse : drone pas en vol.");
+    else if (!altitudeOk) dire("Refuse : altitude inconnue.");
+    else if (altitude < 0.2f || altitude > ALTITUDE_MAX) dire("Refuse : altitude de 0,2 a %.1f m.", ALTITUDE_MAX);
+    else if (!tenueAltitude) {
+      tenueAltitude = true;
+      altitudeVoulue = altitude;
+      monteeDemandee = integraleVerticale = 0;
+      dire("Altitude tenue : %.2f m", altitude);
     }
   } else if (sscanf(c, "stab %d%c", &p, &reste) == 1) {
     if (etat != ARME) {
@@ -654,12 +800,15 @@ void lireSerie() {
 //                         "X"                arret d'urgence
 //                         "P <numero> <gaz> <roulis> <tangage> <lacet>"  manettes, toutes les 50 ms
 //                              gaz 0 a 100, le reste -100 a 100 ; positif = droite, avant, gauche
+//                         "V <numero> <montee> <roulis> <tangage> <lacet>"  idem pendant la tenue d'altitude,
+//                              montee -100 a 100
 //                         "C <numero> <cmd>" commande, renvoyee jusqu'a l'accuse
 // Drone -> application :  "A <numero>"       accuse de reception
 //                         "L <texte>"        message
 //                         etat : DESARME, ARME, ATTERRIT ou URGENCE
-//                         "T <etat> <imu> <calibre> <roulis> <tangage> <lacet> <m1..m4> <volts> <batterie>"
+//                         "T <etat> <imu> <calibre> <roulis> <tangage> <lacet> <m1..m4> <volts> <batterie> <altitude> <tenue>"
 //                         batterie : 0 non mesuree, 1 OK, 2 faible, 3 vide
+//                         altitude : cm, -1 si inconnue ; tenue : 1 si le drone tient son altitude
 
 void demarrerWifi() {
   WiFi.mode(WIFI_AP);
@@ -686,13 +835,18 @@ void lireManettes(const char *p) {
   long numero;
   int g, r, t, l;
   char reste;
-  if (sscanf(p, "P %ld %d %d %d %d%c", &numero, &g, &r, &t, &l, &reste) != 5) return;
-  if (g < 0 || g > 100 || abs(r) > 100 || abs(t) > 100 || abs(l) > 100) return;
+  const bool tenue = p[0] == 'V';
+  if (sscanf(p + 1, " %ld %d %d %d %d%c", &numero, &g, &r, &t, &l, &reste) != 5) return;
+  if (g < (tenue ? -100 : 0) || g > 100 || abs(r) > 100 || abs(t) > 100 || abs(l) > 100) return;
   if (etat != ARME || !modePilote || atterrissage || numero <= dernierNumeroManettes) return;  // en retard : ignore
   dernierNumeroManettes = numero;
   dernieresManettesMs = millis();
-  if (g == 0) gazDebloques = true;
-  gazDemande = gazDebloques ? GAZ_MAX * g / 100.0f : 0;
+  // Un "P" en retard pendant la tenue ne doit pas toucher aux gaz.
+  if (tenue && tenueAltitude) monteeDemandee = MONTEE_PILOTE_MAX * g / 100.0f;
+  if (!tenue && !tenueAltitude) {
+    if (g == 0) gazDebloques = true;
+    gazDemande = gazDebloques ? GAZ_MAX * g / 100.0f : 0;
+  }
   roulisDemande = ANGLE_PILOTE_MAX * r / 100.0f;
   tangageDemande = ANGLE_PILOTE_MAX * t / 100.0f;
   lacetDemande = LACET_PILOTE_MAX * l / 100.0f;
@@ -702,7 +856,7 @@ void lireManettes(const char *p) {
 void traiterPaquet(char *p) {
   if (!strcmp(p, "X")) {
     arretUrgence("application");
-  } else if (p[0] == 'P') {
+  } else if (p[0] == 'P' || p[0] == 'V') {
     lireManettes(p);
   } else if (p[0] == 'C') {
     long numero;
@@ -725,7 +879,7 @@ void lireRadio() {
     int lus = udp.read(p, sizeof(p) - 1);
     if (lus <= 0) continue;
     p[lus] = '\0';
-    if (strcmp(p, "H") && strcmp(p, "X") && strncmp(p, "C ", 2) && strncmp(p, "P ", 2)) continue;  // paquet inconnu
+    if (strcmp(p, "H") && strcmp(p, "X") && strncmp(p, "C ", 2) && strncmp(p, "P ", 2) && strncmp(p, "V ", 2)) continue;  // paquet inconnu
     clientIp = udp.remoteIP();
     clientPort = udp.remotePort();
     clientConnu = true;
@@ -783,7 +937,7 @@ void surveiller() {
   } else if (modePilote) {
     uint32_t silence = t - dernieresManettesMs;
     if (silence > DELAI_MANETTES_MS) finirVol("manettes muettes");
-    else if (silence > DELAI_MANETTES_PLAT_MS) roulisDemande = tangageDemande = lacetDemande = 0;
+    else if (silence > DELAI_MANETTES_PLAT_MS) roulisDemande = tangageDemande = lacetDemande = monteeDemandee = 0;
   } else if (t - dernierMoteurMs > (modeStab ? DELAI_STAB_MS : DELAI_MOTEUR_MS)) {
     if (modeStab) dire("Fin de l'essai de stabilisation.");
     couperMoteurs();
@@ -832,7 +986,7 @@ void setup() {
   Serial.setTxTimeoutMs(5);  // ne pas bloquer la boucle si l'USB est debranche
 #endif
   delay(1500);
-  dire("\nESP32-C3 MINI DRONE - Firmware V0.7 - ESSAIS SANS HELICES");
+  dire("\nESP32-C3 MINI DRONE - Firmware V0.8 - ESSAIS SANS HELICES");
   if (!pwmOk) dire("ERREUR PWM : armement impossible.");
 
   demarrerWifi();
@@ -852,6 +1006,7 @@ void setup() {
   Wire.setTimeOut(5);
   imuOk = initialiserImu();
   if (imuOk) calibrer();
+  demarrerAltitude();
 
   afficherAide();
   derniereCommandeMs = millis();
@@ -870,6 +1025,7 @@ void loop() {
     dernierPasUs = t;
     pasImu(dt);
     suivreVerticale(dt);
+    suivreAltitude();
     surveillerBatterie();
     surveiller();
     suivreManettes(dt);

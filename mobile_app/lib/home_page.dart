@@ -235,6 +235,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _Mesure('Roulis', '${t.roulis.toStringAsFixed(1)}°'),
             _Mesure('Tangage', '${t.tangage.toStringAsFixed(1)}°'),
             _Mesure('Lacet', '${t.lacet.toStringAsFixed(1)}°'),
+            if (t.altitude != null) _Mesure('Altitude', '${t.altitude!.toStringAsFixed(2)} m'),
             _Mesure('Batterie', t.batterie == Batterie.nonMesuree ? 'Non mesurée' : '${t.tension.toStringAsFixed(2)} V'),
           ],
         ),

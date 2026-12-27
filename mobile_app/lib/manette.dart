@@ -30,6 +30,7 @@ class _ManetteState extends State<Manette> {
       v.abs() < _zoneMorte ? 0 : v.sign * (v.abs() - _zoneMorte) / (1 - _zoneMorte);
 
   void _regler(double x, double y) {
+    if (!mounted) return; // manette remplacée sous le doigt : il faut le reposer
     setState(() {
       _x = x;
       _y = y;

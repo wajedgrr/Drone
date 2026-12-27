@@ -1,6 +1,6 @@
 # Câblage
 
-Brochage utilisé par les firmwares V0.2 à V0.7. Vérifiez que votre carte ESP32-C3 sort bien ces broches.
+Brochage utilisé par les firmwares V0.2 à V0.8. Vérifiez que votre carte ESP32-C3 sort bien ces broches.
 
 ## Broches
 
@@ -31,6 +31,20 @@ Brochage utilisé par les firmwares V0.2 à V0.7. Vérifiez que votre carte ESP3
 | AD0 | GND (adresse 0x68) |
 
 Orientation : **X vers l'avant, Y vers la gauche, puce vers le haut**, au plus près du centre du drone.
+
+## VL53L1X (altitude, facultatif)
+
+| VL53L1X | ESP32-C3 |
+|---|---|
+| VIN | 3V3 |
+| GND | GND |
+| SDA | GPIO5, avec le MPU6050 |
+| SCL | GPIO6, avec le MPU6050 |
+| XSHUT, GPIO1 | Non branchés |
+
+Placez-le **sous le drone, face au sol**, vitre dégagée et film de protection retiré. Rien ne doit passer devant : ni fil, ni pied, ni hélice. Il voit jusqu'à environ 3,5 m, beaucoup moins en plein soleil ou sur un sol noir.
+
+Prenez un module dont la notice indique que XSHUT est tiré à l'état haut ; sinon, reliez XSHUT à 3V3. Ne le confondez pas avec le VL53L0X, que ce firmware ne reconnaît pas.
 
 L'I2C doit rester en 3,3 V : les broches de l'ESP32-C3 ne supportent pas le 5 V.
 
@@ -76,7 +90,7 @@ Sur un moteur à balais, inversez les deux fils pour changer de sens. Chaque hé
 
 - Mesure : batterie + → 100 kΩ → GPIO0 → 100 kΩ → GND.
 - **Le pont diviseur est nécessaire** pour la protection de la batterie. Sans lui, GPIO0 reste en l'air et la tension lue est fausse. Pour des essais par USB sans pont, reliez GPIO0 à GND.
-- Seuils du firmware V0.7 : armement refusé sous 3,6 V, alerte sous 3,5 V, moteurs coupés après 1 s sous 3,2 V. À adapter à la fiche technique de votre batterie.
+- Seuils du firmware V0.8 : armement refusé sous 3,6 V, alerte sous 3,5 V, moteurs coupés après 1 s sous 3,2 V. À adapter à la fiche technique de votre batterie.
 - Prévoyez un **interrupteur ou un connecteur facile à arracher**.
-- Ne branchez pas l'USB et la batterie sur l'alimentation de la carte en même temps, sauf si son schéma montre qu'elle le permet.
-- Vérifiez que le régulateur de la carte tient 3,3 V quand la batterie baisse. Sinon l'ESP32 redémarrera en vol.
+- Alimentation de la carte : batterie → régulateur 3,3 V élévateur-abaisseur → **cavalier** → broche 3V3. Le régulateur de la carte ne suffit pas : il ne peut pas tenir 3,3 V quand la batterie passe en dessous, et l'ESP32 redémarrerait en vol.
+- **Avec l'USB, retirez le cavalier.** La batterie n'alimente alors que les moteurs. Gardez les GND reliés. Remettez-le seulement une fois l'USB débranché.

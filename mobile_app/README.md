@@ -1,6 +1,6 @@
 # Application Mini Drone
 
-Application Flutter (Android, iOS) pour les essais au banc du drone, **sans hélices**. Elle demande le firmware `ESP32C3_Drone_V0_7`. Les gaz sont bridés à 25 % : le drone ne peut pas décoller.
+Application Flutter (Android, iOS) pour les essais au banc du drone, **sans hélices**. Elle demande le firmware `ESP32C3_Drone_V0_8`. Les gaz sont bridés à 25 % : le drone ne peut pas décoller.
 
 Elle affiche les angles, la puissance des moteurs et la tension, et permet de calibrer, d'armer, d'essayer un moteur, de lancer la stabilisation, de piloter aux manettes et de tout arrêter.
 
@@ -20,6 +20,8 @@ Armez le drone, puis touchez **Ouvrir les manettes**.
 |---|---|---|
 | Gauche | Gaz : restent où vous les laissez | Rotation : revient au centre |
 | Droite | Avancer / reculer, 10° au maximum | Côtés, 10° au maximum |
+
+Avec un capteur d'altitude, **Tenir l'altitude** garde la hauteur actuelle (de 0,3 à 2,5 m). La manette gauche revient alors au centre et commande la montée ou la descente, à 0,5 m/s au maximum. Pour en sortir, touchez **Quitter**.
 
 Le drone revient à plat quand vous levez le doigt droit. Quitter l'écran des manettes le désarme. En vol (`MODE_VOL` dans le firmware), il se poserait à la place ; la démo montre ce comportement.
 

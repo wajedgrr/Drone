@@ -2,13 +2,14 @@
 
 **Hélices retirées pendant toute la fiche.** Arrêtez-vous à la première étape qui échoue.
 
-Firmware : `firmware/ESP32C3_Drone_V0_7`. Câblage : `hardware/wiring/cablage.md`.
+Firmware : `firmware/ESP32C3_Drone_V0_8`. Câblage : `hardware/wiring/cablage.md`.
 
 ## Préparation
 
 - Arduino IDE : carte **ESP32C3 Dev Module**, **USB CDC On Boot = Enabled**.
 - Moniteur série : 115200 bauds, fin de ligne « Nouvelle ligne ».
 - L'IDE n'envoie `x` qu'après **Entrée** : gardez la main sur la batterie.
+- Avec l'USB **et** la batterie, le **cavalier du régulateur doit être retiré** (voir `hardware/wiring/cablage.md`).
 
 ## 1. Capteur (USB seul, sans batterie)
 
@@ -102,11 +103,25 @@ Armez, touchez **Ouvrir les manettes**, tenez le drone à plat et montez les gaz
 | Lever le doigt droit | Les quatre moteurs reviennent à la même puissance | |
 | Couper le Wi-Fi du téléphone | Arrêt en 0,5 s environ | |
 
+### Altitude (VL53L1X, SANS hélices)
+
+Tapez `cal`, drone posé, puis `etat`. Les hauteurs sont mesurées depuis le sol jusqu'au dessous du drone.
+
+| Essai | Attendu | Résultat |
+|---|---|---|
+| Message après `cal` | « Capteur d'altitude : VL53L1X » | |
+| Drone tenu à 50 cm, puis 1 m (mètre ruban) | Altitude à 3 cm près dans l'application, après armement | |
+| Main qui passe vite sous le drone | L'altitude ne saute pas longtemps | |
+| Drone tenu à 1 m, gaz à 60 %, **Tenir l'altitude** | « Altitude tenue » | |
+| Baisser doucement le drone de 20 cm | Les moteurs accélèrent | |
+| Lever doucement le drone de 20 cm | Les moteurs ralentissent | |
+| Cacher le capteur avec la main pendant la tenue | Moteurs coupés en 1 s environ, « altitude perdue » | |
+
 ### Atterrissage automatique
 
 Ne le testez pas au banc : `MODE_VOL` reste à `false`, et une liaison perdue ou une batterie vide **coupe les moteurs aussitôt**. En vol (`MODE_VOL = true`), les mêmes défauts déclenchent une descente d'environ 0,5 m/s.
 
-Sans capteur d'altitude, cette descente reste approximative. Sur le modèle, le drone touche le sol entre 0,4 et 1,4 m/s, mais il peut d'abord monter si l'accéléromètre est mal calibré ou si la panne arrive en pleine montée. Calibrez avant chaque vol et gardez l'arrêt d'urgence à portée de main.
+Avec le VL53L1X, le drone se pose sur le modèle à environ 0,2 m/s. Sans ce capteur, la descente reste approximative. Sur le modèle, le drone touche alors le sol entre 0,4 et 1,4 m/s, mais il peut d'abord monter si l'accéléromètre est mal calibré ou si la panne arrive en pleine montée. Calibrez avant chaque vol et gardez l'arrêt d'urgence à portée de main.
 
 ## 6. Mesures pour la suite
 
@@ -121,4 +136,17 @@ La simulation utilise des valeurs supposées. Elles sont à remplacer par les v�
 | Référence des hélices | – | |
 | Référence de la batterie | – | |
 
-La poussée se mesure plus tard, sur un support fixé. Pour voler correctement, la poussée totale doit atteindre environ deux fois le poids.
+### Poussée (plus tard, moteur sur un support fixé)
+
+Pour voler correctement, la poussée totale doit atteindre environ deux fois le poids.
+
+Le firmware suppose que la poussée est proportionnelle à la puissance (`EXPOSANT_POUSSEE = 1`). Pour le vérifier, mesurez la poussée à une puissance, puis au double, avec une batterie chargée :
+
+| Poussée au double de puissance ÷ poussée de départ | `EXPOSANT_POUSSEE` |
+|---|---|
+| 1,8 | 0,85 |
+| 2 | 1 |
+| 2,8 | 1,5 |
+| 4 | 2 |
+
+Sur PC, la valeur 1 reste sûre pour des moteurs de 0,85 à 2. L'essai moteur est limité à 20 % : ne montez pas cette limite vous-même avec une hélice.

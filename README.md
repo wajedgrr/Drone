@@ -9,10 +9,11 @@ Mini drone à quatre moteurs piloté par un ESP32-C3 : simulation en Python, fir
 | Dossier | Contenu |
 |---|---|
 | `simulation/physics` | Simulation du vol. Version actuelle : `full_drone_simulation_V2_17.py` |
-| `firmware/ESP32C3_Drone_V0_7` | Firmware actuel : MPU6050, sécurités, batterie, stabilisation et pilotage bridés, atterrissage automatique (désactivé au banc), Wi-Fi |
+| `firmware/ESP32C3_Drone_V0_8` | Firmware actuel : MPU6050, sécurités, batterie, stabilisation et pilotage bridés, altitude (VL53L1X), atterrissage automatique (désactivé au banc), Wi-Fi |
 | `firmware/ESP32C3_Drone_V0_3`, `V0_2` | Versions précédentes, par USB seulement |
 | `mobile_app` | Application Flutter pour les essais au banc |
 | `firmware/tests` | Tests du firmware sur PC |
+| `hardware/pieces.md` | Liste d'achat, poids et calculs |
 | `hardware/wiring/cablage.md` | Brochage et câblage |
 | `documentation/essais_banc.md` | Fiche d'essai à suivre et à remplir |
 
@@ -31,7 +32,7 @@ Ajoutez `--test` à la dernière commande pour lancer les scénarios de robustes
 ## Firmware
 
 1. Câblez le drone selon `hardware/wiring/cablage.md`.
-2. Ouvrez `ESP32C3_Drone_V0_7.ino` dans l'IDE Arduino (core ESP32 4.0.0, aucune autre bibliothèque).
+2. Ouvrez `ESP32C3_Drone_V0_8.ino` dans l'IDE Arduino (core ESP32 4.0.0, aucune autre bibliothèque).
 3. Choisissez **ESP32C3 Dev Module** et **USB CDC On Boot = Enabled**.
 4. Suivez `documentation/essais_banc.md`.
 
@@ -44,5 +45,5 @@ Tests sur PC, avec g++ installé :
 ## Suite
 
 - Remplir la fiche d'essai et remplacer les valeurs supposées par des mesures.
-- Ajouter la mesure d'altitude (ToF, baromètre) et le flux optique.
+- Essayer le capteur d'altitude sur la carte, puis ajouter le flux optique.
 - Après les essais au banc : lever la limite des gaz, activer l'intégrale et `MODE_VOL` (atterrissage automatique).

@@ -17,7 +17,14 @@ class PilotagePage extends StatefulWidget {
 }
 
 class _PilotagePageState extends State<PilotagePage> {
+  static final _bouton = ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(Size.fromHeight(40)),
+    maximumSize: const WidgetStatePropertyAll(Size.fromHeight(40)),
+    padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+  );
+
   bool _fermee = false;
+  bool _tenue = false;
 
   DroneLink get lien => widget.lien;
 
@@ -40,6 +47,8 @@ class _PilotagePageState extends State<PilotagePage> {
 
   /// Drone désarmé, arrêté, perdu ou en atterrissage automatique : retour à l'écran principal, qui en donne la raison.
   void _surveiller() {
+    final tenue = lien.telemetrie?.tenue ?? false;
+    if (tenue != _tenue) setState(() => _tenue = tenue);
     if (_fermee || (lien.telemetrie?.arme ?? false)) return;
     _fermer();
   }
@@ -54,10 +63,16 @@ class _PilotagePageState extends State<PilotagePage> {
   @override
   Widget build(BuildContext context) {
     final gauche = Manette(
-      nom: 'Manette gauche : gaz et rotation',
-      garderY: true,
+      // La clé recentre la manette quand son rôle change.
+      key: ValueKey(_tenue),
+      nom: _tenue ? 'Manette gauche : monter, descendre et rotation' : 'Manette gauche : gaz et rotation',
+      garderY: !_tenue,
       onChange: (x, y) => setState(() {
-        lien.gaz = y;
+        if (_tenue) {
+          lien.manetteMontee = y;
+        } else {
+          lien.gaz = y;
+        }
         lien.manetteLacet = -x; // positif = rotation à gauche
       }),
     );
@@ -131,7 +146,11 @@ class _PilotagePageState extends State<PilotagePage> {
             fit: BoxFit.scaleDown,
             child: Column(
               children: [
-                Text('Gaz ${(lien.gaz * 100).round()} %', style: texte.titleLarge),
+                Text(
+                  _tenue ? 'Altitude tenue' : 'Gaz ${(lien.gaz * 100).round()} %',
+                  style: texte.titleLarge,
+                ),
+                if (t.altitude != null) Text('${t.altitude!.toStringAsFixed(2)} m', style: texte.titleLarge),
                 Text(
                   switch (t.batterie) {
                     Batterie.nonMesuree => 'Batterie non mesurée',
@@ -143,10 +162,21 @@ class _PilotagePageState extends State<PilotagePage> {
                     fontWeight: basse ? FontWeight.bold : null,
                   ),
                 ),
-                TextButton(onPressed: _fermer, child: const Text('Quitter')),
               ],
             ),
           ),
+        ),
+        // Hors du bloc réduit : ces boutons gardent une taille facile à toucher.
+        if (t.altitude != null && !_tenue)
+          FilledButton.tonal(
+            style: _bouton,
+            onPressed: t.altitude! >= 0.2 && lien.gaz > 0 ? lien.tenirAltitude : null,
+            child: const FittedBox(child: Text('Tenir l’altitude')),
+          ),
+        TextButton(
+          style: _bouton,
+          onPressed: _fermer,
+          child: const FittedBox(child: Text('Quitter')),
         ),
       ],
     );

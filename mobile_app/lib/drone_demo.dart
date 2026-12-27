@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 /// Drone fictif pour essayer l'application sans matériel.
 ///
-/// Parle le même protocole que le firmware V0.7 et applique les mêmes règles :
+/// Parle le même protocole que le firmware V0.8 et applique les mêmes règles :
 /// durées, puissances maximales, refus d'armement, arrêt d'urgence.
 /// Seule différence : il se pose comme en vol, alors que le firmware au banc coupe les moteurs.
 class DroneDemo {
@@ -21,7 +21,12 @@ class DroneDemo {
   double _gaz = 0;
   bool _pilote = false;
   bool _gazDebloques = false;
-  double _descente = 0; // % de gaz perdus par seconde, 0 hors atterrissage
+  bool _descente = false;
+  bool _tenue = false;
+  double _altitude = 0; // m
+  double _vitesse = 0; // m/s, vers le haut
+  double _altitudeVoulue = 0;
+  static const _gazEquilibre = 15.0; // %, le drone fictif ne monte ni ne descend
   double _dernieresManettes = 0;
   List<double> _manettes = const [0, 0, 0, 0]; // gaz, roulis, tangage, lacet, en %
   double _tension = 4.1;
@@ -33,7 +38,7 @@ class DroneDemo {
   /// Traite un message de l'application et renvoie les réponses du drone.
   List<String> recevoir(String message) {
     if (message == 'X') return _urgence();
-    if (message.startsWith('P ')) {
+    if (message.startsWith('P ') || message.startsWith('V ')) {
       _lireManettes(message);
       return const [];
     }
@@ -60,11 +65,11 @@ class DroneDemo {
       messages.add('L Calibration OK (démo)');
     }
     if (_etat == 'ARME') {
-      if (_descente == 0 && _temps - _derniereCommande > 10) {
+      if (!_descente && _temps - _derniereCommande > 10) {
         _etat = 'DESARME';
         _couper();
         messages.add('L DESARME : aucune commande depuis 10 s');
-      } else if (_descente > 0) {
+      } else if (_descente) {
         messages.addAll(_descendre());
       } else if (_pilote) {
         messages.addAll(_piloter());
@@ -73,19 +78,26 @@ class DroneDemo {
       }
       if (_gaz > 0) _stabiliser();
     }
+    _bouger();
     messages.addAll(_decharger());
     messages.add(
-      'T ${_descente > 0 ? 'ATTERRIT' : _etat} 1 ${_calibre ? 1 : 0} ${_roulis.toStringAsFixed(1)} ${_tangage.toStringAsFixed(1)} ${_lacet.toStringAsFixed(1)} '
+      'T ${_descente ? 'ATTERRIT' : _etat} 1 ${_calibre ? 1 : 0} ${_roulis.toStringAsFixed(1)} ${_tangage.toStringAsFixed(1)} ${_lacet.toStringAsFixed(1)} '
       '${_moteurs.map((p) => p.toStringAsFixed(0)).join(' ')} '
-      '${_tension.toStringAsFixed(2)} $_batterie',
+      '${_tension.toStringAsFixed(2)} $_batterie ${(_altitude * 100).round()} ${_tenue ? 1 : 0}',
     );
     return messages;
   }
 
   void _lireManettes(String message) {
     final p = message.split(' ').skip(2).map(double.parse).toList();
-    if (_etat != 'ARME' || !_pilote || _descente > 0) return;
+    if (_etat != 'ARME' || !_pilote || _descente) return;
     _dernieresManettes = _temps;
+    if (_tenue) {
+      _derniereCommande = _temps;
+      if (message.startsWith('P ')) p[0] = 0;
+      _manettes = p;
+      return;
+    }
     if (p[0] == 0) _gazDebloques = true;
     if (!_gazDebloques) p[0] = 0;
     if (p[0] > 0) _derniereCommande = _temps;
@@ -93,9 +105,10 @@ class DroneDemo {
   }
 
   List<String> _finirVol(String raison) {
-    if (_etat != 'ARME' || _descente > 0) return const [];
+    if (_etat != 'ARME' || _descente) return const [];
     if (_pilote && _gaz > 0) {
-      _descente = _gaz / 6;
+      _descente = true;
+      _tenue = false;
       _manettes = const [0, 0, 0, 0];
       return ['L ATTERRISSAGE AUTOMATIQUE : $raison'];
     }
@@ -104,12 +117,26 @@ class DroneDemo {
     return ['L DESARME : $raison'];
   }
 
-  /// Retour à plat et baisse des gaz en 6 s, puis arrêt des moteurs.
+  /// Mouvement vertical simplifié : au-dessus de l'équilibre le drone monte, en dessous il descend.
+  void _bouger() {
+    final regle = _tenue || _descente;
+    if (regle) {
+      final voulue = _descente ? -0.5 : (1.5 * (_altitudeVoulue - _altitude)).clamp(-0.5, 0.5);
+      _vitesse += 0.5 * (voulue - _vitesse);
+      _gaz = _gazEquilibre * (1 + 0.1 * (voulue - _vitesse));
+    } else {
+      final cible = _gaz > 0 ? (_gaz / _gazEquilibre - 1) * 1.5 : -3.0;
+      _vitesse += 0.3 * (cible - _vitesse);
+    }
+    _altitude = (_altitude + _vitesse * _pas).clamp(0.0, 2.8);
+    if (_altitude == 0) _vitesse = 0;
+  }
+
+  /// Retour à plat et descente à 0,5 m/s, puis arrêt des moteurs.
   List<String> _descendre() {
-    _gaz -= _descente * _pas;
     _roulis *= 0.7;
     _tangage *= 0.7;
-    if (_gaz > 1) return const [];
+    if (_altitude > 0) return const [];
     _etat = 'DESARME';
     _couper();
     return const ['L DESARME : atterri'];
@@ -118,7 +145,11 @@ class DroneDemo {
   /// Le drone fictif suit les manettes : 10° et 60°/s au maximum, gaz bridés à 25 %.
   List<String> _piloter() {
     if (_temps - _dernieresManettes > 0.5) return _finirVol('manettes muettes');
-    _gaz = math.min(_manettes[0] / 4, _gaz + 12.5 * _pas);
+    if (_tenue) {
+      _altitudeVoulue = (_altitudeVoulue + 0.005 * _manettes[0] * _pas).clamp(0.3, 2.5);
+    } else {
+      _gaz = math.min(_manettes[0] / 4, _gaz + 12.5 * _pas);
+    }
     if (_gaz > 0) {
       _roulis += 0.3 * (_manettes[1] / 10 - _roulis);
       _tangage += 0.3 * (_manettes[2] / 10 - _tangage);
@@ -157,7 +188,7 @@ class DroneDemo {
   }
 
   List<String> _executer(String commande) {
-    if (_descente > 0 && commande != 'desarm' && commande != 'atterrir') {
+    if (_descente && commande != 'desarm' && commande != 'atterrir') {
       return const ['L Refuse : atterrissage en cours.'];
     }
     _derniereCommande = _temps;
@@ -195,6 +226,13 @@ class DroneDemo {
       _dernieresManettes = _temps;
       return const ['L Pilotage : gaz brides a 25 %'];
     }
+    if (commande == 'tenir') {
+      if (_etat != 'ARME' || !_pilote || _altitude < 0.2) return const ['L Refuse : drone pas en vol.'];
+      _tenue = true;
+      _altitudeVoulue = _altitude;
+      _manettes = const [0, 0, 0, 0];
+      return ['L Altitude tenue : ${_altitude.toStringAsFixed(2)} m'];
+    }
     final moteur = RegExp(r'^m([1-4]) (\d+)$').firstMatch(commande);
     final stab = RegExp(r'^stab (\d+)$').firstMatch(commande);
     if (moteur == null && stab == null) return const ['L Commande inconnue.'];
@@ -214,7 +252,8 @@ class DroneDemo {
   }
 
   void _couper() {
-    _gaz = _descente = 0;
+    _gaz = 0;
+    _descente = _tenue = false;
     _pilote = _gazDebloques = false;
     _manettes = const [0, 0, 0, 0];
     _moteurs.fillRange(0, 4, 0);

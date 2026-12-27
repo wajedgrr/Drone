@@ -47,6 +47,13 @@ void main() {
     double cote(int a, int b) => lien.telemetrie!.moteurs[a] + lien.telemetrie!.moteurs[b];
     lien.manetteRoulis = 1; // cible 10° à droite, le drone reste sous 6° : la gauche doit pousser
     await attendre(() => cote(0, 3) > cote(1, 2) + 5, 'réaction à la manette');
+    lien.manetteRoulis = 0;
+    await attendre(() => lien.telemetrie!.altitude != null, 'altitude');
+    expect(lien.telemetrie!.altitude, closeTo(0.6, 0.15));
+    expect(lien.tenirAltitude(), isTrue);
+    await attendre(() => lien.telemetrie!.tenue, 'tenue d’altitude');
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    expect(lien.telemetrie!.tenue, isTrue);
     lien.arreterPilotage();
     await attendre(() => etat('DESARME'), 'fin du pilotage');
     expect(lien.telemetrie!.moteurs, everyElement(0));

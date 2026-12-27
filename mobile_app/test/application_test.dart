@@ -42,6 +42,16 @@ void main() {
       expect(Telemetrie.lire('T ARME 1 1 0 0 0 0 0 0 0 3.95')!.batterie, Batterie.nonMesuree);
     });
 
+    test('altitude et tenue', () {
+      Telemetrie t(String fin) => Telemetrie.lire('T ARME 1 1 0 0 0 0 0 0 0 3.95 1$fin')!;
+      expect([t('').altitude, t('').tenue], [null, false]);
+      expect([t(' 123 1').altitude, t(' 123 1').tenue], [1.23, true]);
+      expect(t(' -1 0').altitude, isNull);
+      expect(t(' -2 0').altitude, 0);
+      expect(Telemetrie.lire('T ARME 1 1 0 0 0 0 0 0 0 3.95 1 12'), isNull);
+      expect(Telemetrie.lire('T ARME 1 1 0 0 0 0 0 0 0 3.95 1 x 0'), isNull);
+    });
+
     test('messages invalides refusés', () {
       for (final m in [
         'T ARME 1 1 1 2 3 0 0 0 0 3 4',
@@ -398,6 +408,65 @@ void main() {
       expect(find.byType(Manette), findsNothing);
       demo.deconnecter();
       await tester.pump();
+    });
+
+    testWidgets('démo : tenir l’altitude', (tester) async {
+      final demo = DroneLink()..demarrerDemo();
+      addTearDown(demo.dispose);
+      tester.view.physicalSize = const Size(640, 360);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Future<void> passer(int ms) async {
+        for (var i = 0; i < ms; i += 50) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      demo.commander('arm');
+      demo.demarrerPilotage();
+      await tester.pumpWidget(MaterialApp(home: PilotagePage(lien: demo)));
+      await passer(200);
+      final bouton = find.text('Tenir l’altitude');
+      await tester.tap(bouton); // au sol : bouton inactif
+      await passer(200);
+      expect(demo.telemetrie!.tenue, isFalse);
+
+      final gauche = find.byType(Manette).first;
+      final g = await tester.startGesture(tester.getCenter(gauche));
+      await g.moveBy(const Offset(0, -110));
+      await passer(4000);
+      expect(demo.telemetrie!.altitude, greaterThan(0.5));
+      expect(tester.getRect(find.byType(FilledButton).first).height, greaterThan(36)); // facile à toucher
+      await tester.tap(bouton, pointer: 7);
+      await passer(300);
+      expect(demo.telemetrie!.tenue, isTrue);
+      expect(find.text('Altitude tenue'), findsOneWidget);
+      expect(bouton, findsNothing);
+      await g.moveBy(const Offset(0, -40));
+      expect(demo.manetteMontee, 0);
+      await g.up(); // doigt resté posé pendant le changement de rôle
+      await passer(3000);
+      final h = demo.telemetrie!.altitude!;
+      await passer(11000); // sans toucher aux manettes : ni dérive ni désarmement
+      expect(demo.telemetrie!.altitude, closeTo(h, 0.03));
+
+      final d = await tester.startGesture(tester.getCenter(gauche));
+      await d.moveBy(const Offset(0, 200));
+      await passer(1000);
+      expect(demo.manetteMontee, closeTo(-1, 0.01));
+      await d.up();
+      expect(demo.manetteMontee, 0);
+      await passer(2000);
+      expect(demo.telemetrie!.altitude, closeTo(h - 0.5, 0.12));
+
+      demo.arreterPilotage();
+      await passer(300);
+      expect(demo.telemetrie!.atterrit, isTrue);
+      await passer(8000);
+      expect(demo.telemetrie!.etat, 'DESARME');
+      expect(demo.telemetrie!.altitude, 0);
+      demo.deconnecter();
+      await tester.pumpWidget(const SizedBox());
     });
 
     for (final taille in const [Size(568, 320), Size(320, 568), Size(900, 400)]) {

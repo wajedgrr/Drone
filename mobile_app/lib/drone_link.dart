@@ -21,6 +21,8 @@ class Telemetrie {
     required this.moteurs,
     required this.tension,
     required this.batterie,
+    this.altitude,
+    this.tenue = false,
   });
 
   final String etat; // DESARME, ARME, ATTERRIT ou URGENCE
@@ -32,6 +34,8 @@ class Telemetrie {
   final List<double> moteurs; // %
   final double tension; // V
   final Batterie batterie;
+  final double? altitude; // m, null sans capteur ou sans mesure
+  final bool tenue; // le drone règle lui-même ses gaz pour garder l'altitude
 
   bool get arme => etat == 'ARME';
   bool get urgence => etat == 'URGENCE';
@@ -39,14 +43,16 @@ class Telemetrie {
   /// Descente automatique : les moteurs tournent, les manettes ne répondent plus.
   bool get atterrit => etat == 'ATTERRIT';
 
-  /// Lit "T etat imu calibre roulis tangage lacet m1 m2 m3 m4 volts batterie".
-  /// Le firmware V0.4 n'envoie pas le dernier champ : la batterie est alors non mesurée.
+  /// Lit "T etat imu calibre roulis tangage lacet m1 m2 m3 m4 volts batterie altitude tenue".
+  /// Les anciens firmwares n'envoient pas les derniers champs : batterie depuis V0.5, altitude (cm) depuis V0.8.
   /// Renvoie null si le message est incomplet ou illisible.
   static Telemetrie? lire(String message) {
     final p = message.split(' ');
-    if ((p.length != 12 && p.length != 13) || p[0] != 'T') return null;
-    final numero = p.length == 13 ? int.tryParse(p[12]) : 0;
+    if (!const [12, 13, 15].contains(p.length) || p[0] != 'T') return null;
+    final numero = p.length >= 13 ? int.tryParse(p[12]) : 0;
     if (numero == null || numero < 0 || numero >= Batterie.values.length) return null;
+    final cm = p.length == 15 ? int.tryParse(p[13]) : -1;
+    if (cm == null) return null;
     if (!const ['DESARME', 'ARME', 'ATTERRIT', 'URGENCE'].contains(p[1])) return null;
     final n = <double>[];
     for (final texte in p.sublist(4, 12)) {
@@ -64,6 +70,9 @@ class Telemetrie {
       moteurs: n.sublist(3, 7),
       tension: n[7],
       batterie: Batterie.values[numero],
+      // -1 = inconnue ; posé, le bruit du capteur peut donner un ou deux centimètres sous zéro.
+      altitude: cm == -1 ? null : cm.clamp(0, 10000) / 100,
+      tenue: p.length == 15 && p[14] == '1',
     );
   }
 }
@@ -103,7 +112,8 @@ class DroneLink extends ChangeNotifier {
   int _numeroManettes = 0;
 
   /// Positions des manettes. Gaz de 0 à 1, le reste de -1 à 1 : positif = droite, avant, gauche.
-  double gaz = 0, manetteRoulis = 0, manetteTangage = 0, manetteLacet = 0;
+  /// [manetteMontee] (haut positif) remplace les gaz quand le drone tient son altitude.
+  double gaz = 0, manetteMontee = 0, manetteRoulis = 0, manetteTangage = 0, manetteLacet = 0;
 
   Liaison liaison = Liaison.arretee;
   Telemetrie? telemetrie;
@@ -195,7 +205,7 @@ class DroneLink extends ChangeNotifier {
   /// Passe le drone en pilotage et envoie les manettes en continu. Le drone doit être armé.
   bool demarrerPilotage() {
     if (pilotage || !commander('pilote')) return false;
-    gaz = manetteRoulis = manetteTangage = manetteLacet = 0;
+    gaz = manetteMontee = manetteRoulis = manetteTangage = manetteLacet = 0;
     _minuterieManettes = Timer.periodic(_periodeManettes, (_) => _envoyerManettes());
     return true;
   }
@@ -208,16 +218,21 @@ class DroneLink extends ChangeNotifier {
     commander('atterrir');
   }
 
+  /// Demande au drone de garder l'altitude actuelle. Il refuse s'il ne la connaît pas.
+  bool tenirAltitude() => pilotage && commander('tenir');
+
   void _couperManettes() {
     _minuterieManettes?.cancel();
     _minuterieManettes = null;
-    gaz = manetteRoulis = manetteTangage = manetteLacet = 0;
+    gaz = manetteMontee = manetteRoulis = manetteTangage = manetteLacet = 0;
   }
 
   void _envoyerManettes() {
     int pourCent(double v) => (v * 100).round().clamp(-100, 100);
+    final tenue = telemetrie?.tenue ?? false;
+    final vertical = tenue ? pourCent(manetteMontee) : pourCent(gaz).clamp(0, 100);
     _envoyer(
-      'P ${++_numeroManettes} ${pourCent(gaz).clamp(0, 100)} '
+      '${tenue ? 'V' : 'P'} ${++_numeroManettes} $vertical '
       '${pourCent(manetteRoulis)} ${pourCent(manetteTangage)} ${pourCent(manetteLacet)}',
     );
   }
