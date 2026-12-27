@@ -1,6 +1,6 @@
 # Câblage
 
-Brochage utilisé par les firmwares V0.2 à V0.5. Vérifiez que votre carte ESP32-C3 sort bien ces broches.
+Brochage utilisé par les firmwares V0.2 à V0.7. Vérifiez que votre carte ESP32-C3 sort bien ces broches.
 
 ## Broches
 
@@ -76,7 +76,7 @@ Sur un moteur à balais, inversez les deux fils pour changer de sens. Chaque hé
 
 - Mesure : batterie + → 100 kΩ → GPIO0 → 100 kΩ → GND.
 - **Le pont diviseur est nécessaire** pour la protection de la batterie. Sans lui, GPIO0 reste en l'air et la tension lue est fausse. Pour des essais par USB sans pont, reliez GPIO0 à GND.
-- Seuils du firmware V0.5 : armement refusé sous 3,6 V, alerte sous 3,5 V, moteurs coupés après 1 s sous 3,2 V. À adapter à la fiche technique de votre batterie.
+- Seuils du firmware V0.7 : armement refusé sous 3,6 V, alerte sous 3,5 V, moteurs coupés après 1 s sous 3,2 V. À adapter à la fiche technique de votre batterie.
 - Prévoyez un **interrupteur ou un connecteur facile à arracher**.
 - Ne branchez pas l'USB et la batterie sur l'alimentation de la carte en même temps, sauf si son schéma montre qu'elle le permet.
 - Vérifiez que le régulateur de la carte tient 3,3 V quand la batterie baisse. Sinon l'ESP32 redémarrera en vol.

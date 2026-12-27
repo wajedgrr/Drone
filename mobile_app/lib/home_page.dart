@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'drone_link.dart';
+import 'elements.dart';
 import 'horizon.dart';
+import 'pilotage_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.lien});
@@ -18,6 +20,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   static const _nomsMoteurs = ['M1 avant G', 'M2 avant D', 'M3 arrière D', 'M4 arrière G'];
 
   final _adresse = TextEditingController(text: DroneLink.adresseParDefaut);
+  final _defilement = ScrollController();
   double _puissance = 10;
   double _gaz = 15;
 
@@ -33,6 +36,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _adresse.dispose();
+    _defilement.dispose();
     super.dispose();
   }
 
@@ -75,6 +79,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (ok == true) lien.commander('arm');
   }
 
+  Future<void> _piloter() async {
+    if (!lien.demarrerPilotage()) return;
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PilotagePage(lien: lien)));
+    // L'état du drone, en haut de page, explique pourquoi le pilotage s'est arrêté.
+    if (_defilement.hasClients) _defilement.jumpTo(0);
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -88,9 +99,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               if (lien.liaison != Liaison.arretee)
                 TextButton(onPressed: lien.deconnecter, child: Text(lien.demo ? 'Quitter' : 'Déconnecter')),
             ],
-            bottom: lien.demo ? const _BandeauDemo() : null,
+            bottom: lien.demo ? const BandeauDemo() : null,
           ),
           body: ListView(
+            controller: _defilement,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
               _etat(context, t),
@@ -112,7 +124,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ],
             ],
           ),
-          bottomNavigationBar: lien.liaison == Liaison.arretee ? null : _barreArret(context),
+          bottomNavigationBar: lien.liaison == Liaison.arretee ? null : BarreArret(lien: lien),
         );
       },
     );
@@ -125,6 +137,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       Liaison.recherche => ('Recherche du drone…', Icons.wifi_find, c.surfaceContainerHighest, c.onSurface),
       Liaison.connectee when t!.urgence =>
         ('Arrêt d’urgence actif', Icons.dangerous, c.errorContainer, c.onErrorContainer),
+      Liaison.connectee when t!.atterrit =>
+        ('Atterrissage automatique', Icons.flight_land, c.tertiaryContainer, c.onTertiaryContainer),
       Liaison.connectee when t!.arme =>
         ('Armé : les moteurs peuvent tourner', Icons.warning_amber, c.tertiaryContainer, c.onTertiaryContainer),
       Liaison.connectee when !t!.imuOk =>
@@ -164,7 +178,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              vide ? 'Batterie vide : moteurs coupés. Rechargez-la.' : 'Batterie faible : rechargez-la bientôt.',
+              vide && t.atterrit
+                  ? 'Batterie vide : atterrissage en cours.'
+                  : vide
+                  ? 'Batterie vide : moteurs coupés. Rechargez-la.' : 'Batterie faible : rechargez-la bientôt.',
               style: TextStyle(color: vide ? c.onError : c.onErrorContainer),
             ),
           ),
@@ -249,6 +266,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: const Text('Lever l’arrêt d’urgence'),
       );
     }
+    if (t.atterrit) {
+      return const Text(
+        'Le drone descend seul, puis coupera ses moteurs. Les manettes ne répondent plus. '
+        'L’arrêt d’urgence coupe tout immédiatement : le drone tomberait.',
+      );
+    }
     if (!t.arme) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -274,6 +297,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 4),
         const Text('Désarmement automatique après 10 s sans commande.'),
+        const SizedBox(height: 24),
+        Text('Pilotage aux manettes (gaz bridés)', style: titre),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: libre ? _piloter : null, child: const Text('Ouvrir les manettes')),
         const SizedBox(height: 24),
         Text('Essai d’un moteur : ${_puissance.round()} % pendant 2 s', style: titre),
         Slider(
@@ -310,55 +337,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           child: const Text('Lancer la stabilisation'),
         ),
       ],
-    );
-  }
-
-  Widget _barreArret(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        // Agit dès que le doigt touche l'écran, sans attendre qu'il se relève.
-        child: Listener(
-          onPointerDown: (_) => lien.arretUrgence(),
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: c.error,
-              foregroundColor: c.onError,
-              minimumSize: const Size.fromHeight(72),
-              textStyle: Theme.of(context).textTheme.titleLarge,
-            ),
-            onPressed: lien.arretUrgence, // lecteurs d'écran et clavier
-            child: Text(lien.arretEnAttente ? 'Arrêt envoyé…' : 'ARRÊT D’URGENCE'),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Reste visible pendant toute la démo, pour ne pas la confondre avec le vrai drone.
-class _BandeauDemo extends StatelessWidget implements PreferredSizeWidget {
-  const _BandeauDemo();
-
-  @override
-  Size get preferredSize => const Size.fromHeight(36);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 36,
-      width: double.infinity,
-      color: const Color(0xFFFFC533),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: const FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(
-          'DÉMO : aucun drone réel n’est commandé',
-          style: TextStyle(color: Colors.black, fontWeight: FontWeight.w600),
-        ),
-      ),
     );
   }
 }

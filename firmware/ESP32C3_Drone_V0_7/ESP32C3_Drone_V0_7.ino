@@ -1,6 +1,6 @@
-// ESP32-C3 MINI DRONE - Firmware V0.5
+// ESP32-C3 MINI DRONE - Firmware V0.7
 // Banc d'essai SANS HELICES : stabilisation bridee, liaison Wi-Fi avec l'application
-// mobile, protection de la batterie.
+// mobile, protection de la batterie, pilotage aux manettes (gaz brides).
 // La puissance est bridee : ce firmware ne peut pas faire voler le drone.
 // Validez d'abord les signes des angles et l'ordre des moteurs (voir "aide").
 //
@@ -39,12 +39,22 @@ const float PUISSANCE_STAB_MAX = 35.0f;         // % maximum par moteur en stabi
 const uint32_t DELAI_MOTEUR_MS = 2000;          // un essai moteur dure 2 s au plus
 const uint32_t DELAI_STAB_MS = 8000;            // un essai de stabilisation dure 8 s au plus
 const uint32_t DELAI_DESARMEMENT_MS = 10000;    // desarmement sans commande
+const float ANGLE_PILOTE_MAX = 10.0f;           // deg, manette droite en butee
+const float LACET_PILOTE_MAX = 60.0f;           // deg/s, manette gauche en butee
+const float ACCEL_LACET = 120.0f;               // deg/s2, mise en rotation progressive
+const float DUREE_MONTEE_GAZ = 2.0f;            // s, de 0 au maximum (la baisse est immediate)
+const uint32_t DELAI_MANETTES_PLAT_MS = 250;    // manettes muettes : retour a plat
+const uint32_t DELAI_MANETTES_MS = 500;         // puis desarmement
 const uint32_t DELAI_LIAISON_MS = 500;          // desarmement si l'application se tait
 const uint32_t PERIODE_TELEMETRIE_MS = 100;
 const char *WIFI_NOM = "MiniDrone";             // mot de passe aleatoire, affiche par USB
 const uint16_t PORT_UDP = 4210;
 const uint32_t CHIEN_DE_GARDE_MS = 1000;
-const float TAU_FILTRE = 0.33f;                 // s, equivalent au alpha de la simulation
+// Correction des angles par l'accelerometre. En l'air, il ne voit que la poussee, pas la gravite :
+// il faut surtout croire le gyroscope, sinon le drone s'incline sans le savoir.
+const float TAU_FILTRE_SOL = 0.33f;             // s, moteurs arretes
+const float TAU_FILTRE_VOL = 4.0f;              // s, moteurs en marche
+const float TAU_FILTRE_INCLINE = 8.0f;          // s, inclinaison demandee : l'accelerometre indiquerait "a plat"
 const float ANGLE_MAX_ARMEMENT = 10.0f;         // deg
 const float ANGLE_COUPURE = 45.0f;              // deg
 const int ERREURS_IMU_MAX = 5;                  // lectures ratees de suite (20 ms)
@@ -65,6 +75,18 @@ const float TENSION_RECHARGEE = 3.7f;   // V, leve l'etat "vide"
 const uint32_t DELAI_VIDE_MS = 1000;    // ignore les creux dus aux moteurs
 const uint32_t PERIODE_BATTERIE_MS = 50;
 const float LISSAGE_BATTERIE = 0.1f;    // environ 0,5 s
+
+// ---------------------------------------------------------------- Atterrissage automatique
+// false : au banc, SANS HELICES. Batterie vide ou liaison perdue = arret immediat des moteurs.
+// true  : en vol. Les memes defauts declenchent une descente. A n'activer qu'apres les essais au banc.
+const bool MODE_VOL = false;
+const float DESCENTE = 0.5f;                 // m/s
+const float DESCENTE_MAX = 1.0f;             // m/s, si le sol tarde
+const uint32_t DELAI_DESCENTE_MS = 6000;     // ensuite, la descente accelere peu a peu
+const uint32_t DELAI_INSISTER_MS = 12000;    // toujours en l'air : l'estimation est fausse, on force la descente
+const uint32_t DUREE_ATTERRISSAGE_MS = 60000;  // coupure de secours
+const float SEUIL_SOL = 0.15f;               // g portes par autre chose que les helices = le sol
+const uint32_t DELAI_SOL_MS = 400;
 
 // ---------------------------------------------------------------- Stabilisation
 // Gains et modele de la simulation V2.17. Valeurs supposees, pas mesurees.
@@ -98,9 +120,29 @@ bool fluxActif = false;
 
 float puissance[4] = {0, 0, 0, 0};  // %
 bool modeStab = false;
-int gaz = 0;             // %
+float gaz = 0;           // %
+float cibleRoulis = 0, cibleTangage = 0;  // deg
 float lacetVoulu = 0;    // deg
+float vitesseLacet = 0;  // deg/s
+float accelLacet = 0;    // deg/s2
+
+bool modePilote = false;          // stabilisation dont les cibles viennent des manettes
+bool gazDebloques = false;        // il faut d'abord avoir vu les gaz a zero
+float gazDemande = 0;             // %
+float roulisDemande = 0, tangageDemande = 0, lacetDemande = 0;
+uint32_t dernieresManettesMs = 0;
+long dernierNumeroManettes = -1;
 float integrale[3] = {0, 0, 0};  // rad/s^2
+
+bool atterrissage = false;
+uint32_t debutAtterrissageMs = 0;
+uint32_t dernierEnAirMs = 0;
+float graviteCalib = 1.0f;  // norme mesuree a la calibration
+float rapportPoussee = 0;   // g obtenus par (gaz / 100)^2, appris en vol
+float vitesseVerticale = 0; // m/s, estimee par l'accelerometre seul
+float poidsMesure = 1.0f;   // g, moyenne en vol : corrige la derive de l'accelerometre
+float integraleDescente = 0;
+float porteeSol = 0;        // g, ecart lisse entre la mesure et la poussee attendue
 float biais[3] = {0, 0, 0};
 float gyro[3];   // deg/s, biais retire
 float accel[3];  // g
@@ -156,7 +198,7 @@ void dire(const char *format, ...) {
 }
 
 const char *nomEtat() {
-  return etat == ARME ? "ARME" : etat == URGENCE ? "URGENCE" : "DESARME";
+  return etat == ARME ? (atterrissage ? "ATTERRIT" : "ARME") : etat == URGENCE ? "URGENCE" : "DESARME";
 }
 
 const char *nomBatterie() {
@@ -184,8 +226,12 @@ void appliquerMoteurs() {
 }
 
 void couperMoteurs() {
-  modeStab = false;
-  gaz = 0;
+  modeStab = modePilote = gazDebloques = atterrissage = false;
+  rapportPoussee = vitesseVerticale = porteeSol = integraleDescente = 0;
+  poidsMesure = 1.0f;
+  gaz = gazDemande = 0;
+  cibleRoulis = cibleTangage = vitesseLacet = accelLacet = 0;
+  roulisDemande = tangageDemande = lacetDemande = 0;
   for (int i = 0; i < 4; i++) puissance[i] = 0;
   appliquerMoteurs();
 }
@@ -321,6 +367,7 @@ bool calibrer() {
   }
 
   for (int i = 0; i < 3; i++) biais[i] = somme[i] / CALIB_MESURES;
+  graviteCalib = norme;
   roulis = roulisAccel();
   tangage = tangageAccel();
   lacet = 0;
@@ -335,7 +382,9 @@ void mettreAJourAngles(float dt) {
   lacet += gyro[2] * dt;  // derive lentement : pas de magnetometre
   float n = normeAccel();
   if (n > 0.85f && n < 1.15f) {
-    float k = dt / (TAU_FILTRE + dt);
+    bool incline = fabsf(cibleRoulis) > 2.0f || fabsf(cibleTangage) > 2.0f;
+    float tau = !modeStab || gaz <= 0 ? TAU_FILTRE_SOL : incline ? TAU_FILTRE_INCLINE : TAU_FILTRE_VOL;
+    float k = dt / (tau + dt);
     roulis += k * (roulisAccel() - roulis);
     tangage += k * (tangageAccel() - tangage);
   }
@@ -343,11 +392,87 @@ void mettreAJourAngles(float dt) {
 
 // ---------------------------------------------------------------- Stabilisation
 
-// Calcule la puissance des moteurs pour ramener le drone a plat.
+// Transforme les manettes en cibles progressives pour la stabilisation.
+void suivreManettes(float dt) {
+  if (etat != ARME || !modePilote) return;
+  if (!atterrissage) gaz = min(gazDemande, gaz + GAZ_MAX / DUREE_MONTEE_GAZ * dt);
+  float k = dt / (0.1f + dt);
+  cibleRoulis += k * (roulisDemande - cibleRoulis);
+  cibleTangage += k * (tangageDemande - cibleTangage);
+  accelLacet = constrain((lacetDemande - vitesseLacet) / 0.05f, -ACCEL_LACET, ACCEL_LACET);
+  vitesseLacet += accelLacet * dt;
+  // Le cap voulu ne s'eloigne pas du cap reel, sinon le drone tournerait d'un coup ensuite.
+  lacetVoulu = gaz > 0 ? constrain(lacetVoulu + vitesseLacet * dt, lacet - 15.0f, lacet + 15.0f) : lacet;
+}
+
+// ---------------------------------------------------------------- Atterrissage
+
+// Sans capteur d'altitude, l'accelerometre donne deux choses utiles : la force des helices
+// (donc les gaz qui compensent le poids, meme si la batterie faiblit) et la variation de vitesse.
+void suivreVerticale(float dt) {
+  if (etat != ARME || !modePilote) return;
+  if (gaz < 10.0f) {
+    rapportPoussee = vitesseVerticale = 0;
+    poidsMesure = 1.0f;
+    return;
+  }
+  const float RADIAN = (float)DEG_TO_RAD;
+  const float inclinaison = cosf(roulis * RADIAN) * cosf(tangage * RADIAN);
+  const float g = accel[2] / graviteCalib;
+  const float g2 = (gaz / 100.0f) * (gaz / 100.0f);
+  vitesseVerticale += (g * inclinaison - poidsMesure) * 9.81f * dt;
+
+  if (!atterrissage) {
+    // Altitude bornee = acceleration moyenne nulle : la moyenne est le poids vu par le capteur.
+    poidsMesure = constrain(poidsMesure + dt / 15.0f * (g * inclinaison - poidsMesure), 0.95f, 1.05f);
+    // Une erreur de vitesse s'oublie en 3 s ; pendant la descente, il ne faut plus rien oublier.
+    vitesseVerticale -= vitesseVerticale * dt / 3.0f;
+    rapportPoussee = rapportPoussee > 0 ? rapportPoussee + dt / 0.5f * (g / g2 - rapportPoussee) : g / g2;
+    return;
+  }
+
+  uint32_t duree = millis() - debutAtterrissageMs;
+  porteeSol += dt / 0.1f * (g - rapportPoussee * g2 - porteeSol);
+  if (porteeSol < SEUIL_SOL) dernierEnAirMs = millis();
+  if (millis() - dernierEnAirMs > DELAI_SOL_MS) {
+    desarmer("atterri");
+    return;
+  }
+  if (duree > DUREE_ATTERRISSAGE_MS) {
+    desarmer("fin du delai d'atterrissage");
+    return;
+  }
+  float cible = -DESCENTE;
+  if (duree > DELAI_DESCENTE_MS) cible = max(-DESCENTE_MAX, cible - 0.15f * (duree - DELAI_DESCENTE_MS) / 1000.0f);
+  if (duree > DELAI_INSISTER_MS) cible -= 0.2f * (duree - DELAI_INSISTER_MS) / 1000.0f;
+  // Au sol la vitesse reste nulle : l'integrale baisse alors les gaz jusqu'a la detection.
+  float ecart = cible - vitesseVerticale;
+  integraleDescente = constrain(integraleDescente + 0.1f * ecart * dt, -0.3f, 0.15f);
+  float pousseeVoulue = poidsMesure * constrain(1.0f + 0.15f * ecart + integraleDescente, 0.65f, 1.15f);
+  gaz = min((float)GAZ_MAX, 100.0f * sqrtf(pousseeVoulue / (inclinaison * rapportPoussee)));
+}
+
+// Defaut ou depart du pilote : descente en vol, arret immediat au banc ou moteurs arretes.
+void finirVol(const char *raison) {
+  if (!MODE_VOL || etat != ARME || !modePilote || rapportPoussee <= 0) {
+    desarmer(raison);
+    return;
+  }
+  if (atterrissage) return;
+  atterrissage = true;
+  debutAtterrissageMs = dernierEnAirMs = millis();
+  porteeSol = 0;
+  roulisDemande = tangageDemande = lacetDemande = 0;
+  dire("ATTERRISSAGE AUTOMATIQUE : %s", raison);
+}
+
+// Calcule la puissance des moteurs pour amener le drone aux angles voulus (a plat par defaut).
 void stabiliser(float dt) {
   if (etat != ARME || !modeStab) return;
   const float RADIAN = (float)DEG_TO_RAD;
-  const float e[3] = {-roulis * RADIAN, -tangage * RADIAN, (lacetVoulu - lacet) * RADIAN};
+  const float e[3] = {(cibleRoulis - roulis) * RADIAN, (cibleTangage - tangage) * RADIAN, (lacetVoulu - lacet) * RADIAN};
+  const float vitesse[3] = {0, 0, vitesseLacet};
+  const float acceleration[3] = {0, 0, accelLacet * RADIAN};  // anticipation : evite de depasser le cap
   const float kp[3] = {KP_ATT, KP_ATT, KP_LACET};
   const float kd[3] = {KD_ATT, KD_ATT, KD_LACET};
   const float ki[3] = {KI_ATT, KI_ATT, KI_LACET};
@@ -355,7 +480,7 @@ void stabiliser(float dt) {
 
   float couple[3];
   for (int i = 0; i < 3; i++) {
-    couple[i] = INERTIE[i] * (kp[i] * e[i] - kd[i] * gyro[i] * RADIAN + integrale[i]);
+    couple[i] = INERTIE[i] * (acceleration[i] + kp[i] * e[i] + kd[i] * (vitesse[i] - gyro[i]) * RADIAN + integrale[i]);
   }
 
   // Poussee commune et correction de chaque moteur, en newtons (poussee ~ puissance^2).
@@ -393,7 +518,8 @@ void afficherEtat() {
 void afficherAide() {
   Serial.println("x          ARRET D'URGENCE immediat (sans Entree si le moniteur le permet)");
   Serial.println("arm        armer (drone a plat, calibre)");
-  Serial.println("desarm     desarmer");
+  Serial.println("desarm     desarmer (coupe les moteurs)");
+  Serial.println("atterrir   se poser puis desarmer (au banc : desarmer)");
   Serial.printf("m1 10      moteur 1 a 10 %% pendant 2 s (m1 a m4, maximum %d %%)\n", PUISSANCE_MAX);
   Serial.printf("stab 15    stabilisation a 15 %% de gaz pendant 8 s (maximum %d %%)\n", GAZ_MAX);
   Serial.println("cal        recalibrer (drone immobile)");
@@ -435,12 +561,17 @@ void executer(const char *c) {
   derniereCommandeMs = millis();
   int m, p;
   char reste;
+  if (atterrissage && strcmp(c, "desarm") && strcmp(c, "stop") && strcmp(c, "etat") && strcmp(c, "atterrir")) {
+    dire("Refuse : atterrissage en cours.");
+    return;
+  }
   if (!strcmp(c, "aide")) afficherAide();
   else if (!strcmp(c, "etat")) afficherEtat();
   else if (!strcmp(c, "wifi")) afficherWifi();
   else if (!strcmp(c, "flux")) fluxActif = !fluxActif;
   else if (!strcmp(c, "arm")) armer();
   else if (!strcmp(c, "desarm")) desarmer("commande");
+  else if (!strcmp(c, "atterrir")) finirVol("commande");
   else if (!strcmp(c, "stop")) arretUrgence("commande stop");
   else if (!strcmp(c, "reset")) {
     if (etat == URGENCE) {
@@ -455,6 +586,18 @@ void executer(const char *c) {
       imuOk = initialiserImu();
       if (imuOk) calibrer();
       dernierPasUs = micros();
+    }
+  } else if (!strcmp(c, "pilote")) {
+    if (etat != ARME) {
+      dire("Refuse : drone non arme.");
+    } else {
+      couperMoteurs();
+      for (int i = 0; i < 3; i++) integrale[i] = 0;
+      lacetVoulu = lacet;
+      dernierNumeroManettes = -1;
+      dernieresManettesMs = millis();
+      modeStab = modePilote = true;
+      dire("Pilotage : gaz brides a %d %%", GAZ_MAX);
     }
   } else if (sscanf(c, "stab %d%c", &p, &reste) == 1) {
     if (etat != ARME) {
@@ -509,9 +652,12 @@ void lireSerie() {
 //
 // Application -> drone :  "H"                presence, toutes les 100 ms
 //                         "X"                arret d'urgence
+//                         "P <numero> <gaz> <roulis> <tangage> <lacet>"  manettes, toutes les 50 ms
+//                              gaz 0 a 100, le reste -100 a 100 ; positif = droite, avant, gauche
 //                         "C <numero> <cmd>" commande, renvoyee jusqu'a l'accuse
 // Drone -> application :  "A <numero>"       accuse de reception
 //                         "L <texte>"        message
+//                         etat : DESARME, ARME, ATTERRIT ou URGENCE
 //                         "T <etat> <imu> <calibre> <roulis> <tangage> <lacet> <m1..m4> <volts> <batterie>"
 //                         batterie : 0 non mesuree, 1 OK, 2 faible, 3 vide
 
@@ -536,9 +682,28 @@ void demarrerWifi() {
            && udp.begin(PORT_UDP);
 }
 
+void lireManettes(const char *p) {
+  long numero;
+  int g, r, t, l;
+  char reste;
+  if (sscanf(p, "P %ld %d %d %d %d%c", &numero, &g, &r, &t, &l, &reste) != 5) return;
+  if (g < 0 || g > 100 || abs(r) > 100 || abs(t) > 100 || abs(l) > 100) return;
+  if (etat != ARME || !modePilote || atterrissage || numero <= dernierNumeroManettes) return;  // en retard : ignore
+  dernierNumeroManettes = numero;
+  dernieresManettesMs = millis();
+  if (g == 0) gazDebloques = true;
+  gazDemande = gazDebloques ? GAZ_MAX * g / 100.0f : 0;
+  roulisDemande = ANGLE_PILOTE_MAX * r / 100.0f;
+  tangageDemande = ANGLE_PILOTE_MAX * t / 100.0f;
+  lacetDemande = LACET_PILOTE_MAX * l / 100.0f;
+  if (gazDemande > 0) derniereCommandeMs = millis();  // gaz a zero : desarmement apres 10 s
+}
+
 void traiterPaquet(char *p) {
   if (!strcmp(p, "X")) {
     arretUrgence("application");
+  } else if (p[0] == 'P') {
+    lireManettes(p);
   } else if (p[0] == 'C') {
     long numero;
     int debut = 0;
@@ -560,7 +725,7 @@ void lireRadio() {
     int lus = udp.read(p, sizeof(p) - 1);
     if (lus <= 0) continue;
     p[lus] = '\0';
-    if (strcmp(p, "H") && strcmp(p, "X") && strncmp(p, "C ", 2)) continue;  // paquet inconnu
+    if (strcmp(p, "H") && strcmp(p, "X") && strncmp(p, "C ", 2) && strncmp(p, "P ", 2)) continue;  // paquet inconnu
     clientIp = udp.remoteIP();
     clientPort = udp.remotePort();
     clientConnu = true;
@@ -571,8 +736,6 @@ void lireRadio() {
 
 // ---------------------------------------------------------------- Securites
 
-// A l'appel, une batterie vide coupe les moteurs : acceptable au banc, SANS HELICES.
-// En vol, il faudra declencher un atterrissage a la place.
 void surveillerBatterie() {
   uint32_t t = millis();
   if (t - derniereMesureBattMs < PERIODE_BATTERIE_MS) return;
@@ -597,7 +760,7 @@ void surveillerBatterie() {
   } else if (t - tensionCorrecteMs >= DELAI_VIDE_MS) {
     batterie = BATT_VIDE;
     dire("BATTERIE VIDE : %.2f V. Rechargez-la.", tension);
-    desarmer("batterie vide");
+    finirVol("batterie vide");
   } else if (batterie == BATT_OK && tension < TENSION_FAIBLE) {
     batterie = BATT_FAIBLE;
     dire("Batterie faible : %.2f V.", tension);
@@ -611,10 +774,16 @@ void surveiller() {
   uint32_t t = millis();
   if (fabsf(roulis) > ANGLE_COUPURE || fabsf(tangage) > ANGLE_COUPURE) {
     arretUrgence("inclinaison excessive");
+  } else if (atterrissage) {
+    return;  // rien n'interrompt la descente, sauf l'arret d'urgence et "desarm"
   } else if (armeParRadio && t - dernierPaquetMs > DELAI_LIAISON_MS) {
-    desarmer("liaison Wi-Fi perdue");
+    finirVol("liaison Wi-Fi perdue");
   } else if (t - derniereCommandeMs > DELAI_DESARMEMENT_MS) {
     desarmer("aucune commande depuis 10 s");
+  } else if (modePilote) {
+    uint32_t silence = t - dernieresManettesMs;
+    if (silence > DELAI_MANETTES_MS) finirVol("manettes muettes");
+    else if (silence > DELAI_MANETTES_PLAT_MS) roulisDemande = tangageDemande = lacetDemande = 0;
   } else if (t - dernierMoteurMs > (modeStab ? DELAI_STAB_MS : DELAI_MOTEUR_MS)) {
     if (modeStab) dire("Fin de l'essai de stabilisation.");
     couperMoteurs();
@@ -663,7 +832,7 @@ void setup() {
   Serial.setTxTimeoutMs(5);  // ne pas bloquer la boucle si l'USB est debranche
 #endif
   delay(1500);
-  dire("\nESP32-C3 MINI DRONE - Firmware V0.5 - ESSAIS SANS HELICES");
+  dire("\nESP32-C3 MINI DRONE - Firmware V0.7 - ESSAIS SANS HELICES");
   if (!pwmOk) dire("ERREUR PWM : armement impossible.");
 
   demarrerWifi();
@@ -700,8 +869,10 @@ void loop() {
     float dt = min((t - dernierPasUs) * 1e-6f, 0.02f);
     dernierPasUs = t;
     pasImu(dt);
+    suivreVerticale(dt);
     surveillerBatterie();
     surveiller();
+    suivreManettes(dt);
     stabiliser(dt);
     appliquerMoteurs();
     mettreAJourLed();

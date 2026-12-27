@@ -23,7 +23,7 @@ class Telemetrie {
     required this.batterie,
   });
 
-  final String etat; // DESARME, ARME ou URGENCE
+  final String etat; // DESARME, ARME, ATTERRIT ou URGENCE
   final bool imuOk;
   final bool calibre;
   final double roulis;
@@ -36,6 +36,9 @@ class Telemetrie {
   bool get arme => etat == 'ARME';
   bool get urgence => etat == 'URGENCE';
 
+  /// Descente automatique : les moteurs tournent, les manettes ne répondent plus.
+  bool get atterrit => etat == 'ATTERRIT';
+
   /// Lit "T etat imu calibre roulis tangage lacet m1 m2 m3 m4 volts batterie".
   /// Le firmware V0.4 n'envoie pas le dernier champ : la batterie est alors non mesurée.
   /// Renvoie null si le message est incomplet ou illisible.
@@ -44,7 +47,7 @@ class Telemetrie {
     if ((p.length != 12 && p.length != 13) || p[0] != 'T') return null;
     final numero = p.length == 13 ? int.tryParse(p[12]) : 0;
     if (numero == null || numero < 0 || numero >= Batterie.values.length) return null;
-    if (!const ['DESARME', 'ARME', 'URGENCE'].contains(p[1])) return null;
+    if (!const ['DESARME', 'ARME', 'ATTERRIT', 'URGENCE'].contains(p[1])) return null;
     final n = <double>[];
     for (final texte in p.sublist(4, 12)) {
       final v = double.tryParse(texte);
@@ -81,6 +84,7 @@ class DroneLink extends ChangeNotifier {
   static const adresseParDefaut = '192.168.4.1';
   static const portParDefaut = 4210;
   static const _periode = Duration(milliseconds: 100);
+  static const _periodeManettes = Duration(milliseconds: 50);
   static const _delaiPerte = Duration(milliseconds: 1500);
   static const _essaisMax = 10;
 
@@ -95,6 +99,11 @@ class DroneLink extends ChangeNotifier {
   final List<_Commande> _file = [];
   bool _arretDemande = false;
   int _session = 0;
+  Timer? _minuterieManettes;
+  int _numeroManettes = 0;
+
+  /// Positions des manettes. Gaz de 0 à 1, le reste de -1 à 1 : positif = droite, avant, gauche.
+  double gaz = 0, manetteRoulis = 0, manetteTangage = 0, manetteLacet = 0;
 
   Liaison liaison = Liaison.arretee;
   Telemetrie? telemetrie;
@@ -148,13 +157,15 @@ class DroneLink extends ChangeNotifier {
     _battre();
   }
 
-  /// Coupe la liaison. Le drone est désarmé s'il était armé.
+  /// Coupe la liaison. Le drone est désarmé s'il était armé, ou se pose s'il était en vol.
   void deconnecter() {
     _session++;
+    final fin = pilotage ? 'atterrir' : 'desarm';
+    _couperManettes();
     if (_prise != null && (telemetrie?.arme ?? false)) {
       final numero = ++_numero;
       for (var i = 0; i < 3; i++) {
-        _envoyer('C $numero desarm');
+        _envoyer('C $numero $fin');
       }
     }
     _minuterie?.cancel();
@@ -179,9 +190,42 @@ class DroneLink extends ChangeNotifier {
     return true;
   }
 
+  bool get pilotage => _minuterieManettes != null;
+
+  /// Passe le drone en pilotage et envoie les manettes en continu. Le drone doit être armé.
+  bool demarrerPilotage() {
+    if (pilotage || !commander('pilote')) return false;
+    gaz = manetteRoulis = manetteTangage = manetteLacet = 0;
+    _minuterieManettes = Timer.periodic(_periodeManettes, (_) => _envoyerManettes());
+    return true;
+  }
+
+  /// Quitte le pilotage. En vol, le drone se pose ; au banc, il se désarme aussitôt.
+  /// Si la commande se perd, le silence des manettes a le même effet.
+  void arreterPilotage() {
+    if (!pilotage) return;
+    _couperManettes();
+    commander('atterrir');
+  }
+
+  void _couperManettes() {
+    _minuterieManettes?.cancel();
+    _minuterieManettes = null;
+    gaz = manetteRoulis = manetteTangage = manetteLacet = 0;
+  }
+
+  void _envoyerManettes() {
+    int pourCent(double v) => (v * 100).round().clamp(-100, 100);
+    _envoyer(
+      'P ${++_numeroManettes} ${pourCent(gaz).clamp(0, 100)} '
+      '${pourCent(manetteRoulis)} ${pourCent(manetteTangage)} ${pourCent(manetteLacet)}',
+    );
+  }
+
   /// Arrêt d'urgence : annule les commandes en attente et insiste jusqu'à confirmation du drone.
   void arretUrgence() {
     if (liaison == Liaison.arretee) return;
+    _couperManettes();
     _file.clear();
     _arretDemande = true;
     for (var i = 0; i < 3; i++) {
@@ -201,6 +245,7 @@ class DroneLink extends ChangeNotifier {
     final demo = _demo;
     if (demo != null) _traiterTout(demo.avancer());
     if (connecte && _horloge.elapsed - _derniereReception > _delaiPerte) {
+      _couperManettes();
       liaison = Liaison.recherche;
       telemetrie = null;
       _file.clear();

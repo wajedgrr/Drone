@@ -1,4 +1,4 @@
-// Securites, commandes et sens de reaction du firmware V0.5, avec un faux MPU6050.
+// Securites, commandes et sens de reaction du firmware V0.7, avec un faux MPU6050.
 #include <Arduino.h>
 #include <Wire.h>
 #include <esp_task_wdt.h>
@@ -12,6 +12,8 @@ void snd(const char*s){for(;*s;s++)Serial.in.push_back(*s);}
 void cmd(const char*s){Serial.out.clear();snd(s);snd("\n");run(10);}
 bool has(const char*s){return Serial.out.find(s)!=std::string::npos;}
 int sum(){return DUTY[1]+DUTY[3]+DUTY[4]+DUTY[7];}
+// Incline en 0,5 s, avec la vitesse correspondante au gyroscope.
+void pencher(float a,bool enRoulis){float&x=enRoulis?Wire.roll:Wire.pitch;float&v=Wire.rate[enRoulis?0:1];float x0=x;v=(a-x0)*2;for(int i=1;i<=50;i++){run(10);x=x0+(a-x0)*i/50;}v=0;}
 void clean(){Wire.ok=true;Wire.frozen=false;Wire.roll=Wire.pitch=0;Wire.noise=.1;for(float&r:Wire.rate)r=0;cmd("desarm");cmd("reset");cmd("cal");}
 int main(){
  setup(); ck("demarrage : calibre, desarme, moteurs 0",calibre&&etat==DESARME&&sum()==0);
@@ -45,13 +47,13 @@ int main(){
  cmd("stab 15"); run(100); ck("a plat : 4 moteurs proches de 15 %",DUTY[1]>130&&DUTY[1]<175&&DUTY[3]>130&&DUTY[4]>130&&DUTY[7]>130&&DUTY[7]<175);
  Wire.roll=20; run(2500); ck("cote droit bas -> M2 M3 (droite) poussent plus",DUTY[3]>DUTY[1]+50&&DUTY[4]>DUTY[7]+50);
  int mx=max(max(DUTY[1],DUTY[3]),max(DUTY[4],DUTY[7])); ck("limite 35 % respectee",mx<=358);
- cmd("stab 15"); Wire.roll=0; Wire.pitch=20; run(2500); ck("nez bas -> M1 M2 (avant) poussent plus",DUTY[1]>DUTY[4]+50&&DUTY[3]>DUTY[7]+50);
+ cmd("stab 15"); Wire.roll=0; pencher(20,0); run(2500); ck("nez bas -> M1 M2 (avant) poussent plus",DUTY[1]>DUTY[4]+50&&DUTY[3]>DUTY[7]+50);
  Wire.pitch=0; run(2500); cmd("stab 15"); Wire.rate[2]=20; run(200); ck("rotation gauche -> M2 M4 poussent plus",DUTY[3]>DUTY[1]&&DUTY[7]>DUTY[4]); Wire.rate[2]=0;
  cmd("stab 15"); cmd("m1 10"); ck("m1 quitte la stabilisation",DUTY[1]==102&&sum()==102);
  cmd("stab 15"); run(7900); ck("stab encore active a 7,9 s",sum()>0); run(300); ck("stab coupee apres 8 s",sum()==0&&etat==ARME);
  cmd("stab 20"); snd("x"); loop(); ck("x coupe la stabilisation",sum()==0&&etat==URGENCE);
  clean(); cmd("arm"); cmd("stab 20"); Wire.ok=false; run(30); ck("panne IMU coupe la stabilisation",sum()==0&&etat==URGENCE);
- clean(); cmd("arm"); cmd("stab 20"); Wire.roll=60; run(1500); ck("renversement coupe la stabilisation",sum()==0&&etat==URGENCE);
+ clean(); cmd("arm"); cmd("stab 20"); pencher(60,1); run(1500); ck("renversement coupe la stabilisation",sum()==0&&etat==URGENCE);
  clean(); cmd("arm"); cmd("stab 20"); cmd("desarm"); run(50); cmd("arm"); run(50); ck("rearmer ne relance pas les moteurs",sum()==0&&etat==ARME);
  // ---- liaison Wi-Fi
  auto pq=[&](const char*x){udp.rx.push_back(x);}; auto recu=[&](const char*x){for(auto&m:udp.tx)if(m.find(x)!=std::string::npos)return true;return false;};
@@ -72,6 +74,30 @@ int main(){
  pq("C 15 m2 10"); run(10); ck("commande Wi-Fi apres armement USB",DUTY[3]==102&&armeParRadio); run(600); ck("puis perte Wi-Fi -> desarme",etat==DESARME);
  udp.tx.clear(); pq("C 16 wifi"); run(10); ck("mot de passe jamais envoye par radio",!recu(motDePasse));
  pq("C 17 cal"); udp.tx.clear(); loop(); int tc=0; for(auto&m:udp.tx)tc+=m[0]=='T'; ck("telemetrie pendant la calibration",tc>=18&&calibre);
+ // ---- pilotage
+ long np=0; auto man=[&](int g,int r,int t,int l){char b[60];snprintf(b,60,"P %ld %d %d %d %d",++np,g,r,t,l);pq(b);}; int nc=1000;
+ auto piloter=[&](int dur,int g,int r,int t,int l){for(int i=0;i<dur;i+=50){man(g,r,t,l);run(50);}};
+ auto ordre=[&](const char*x){char b[60];snprintf(b,60,"C %d %s",++nc,x);pq(b);run(10);};
+ clean(); ordre("pilote"); ck("pilotage refuse si desarme",!modePilote); man(100,0,0,0); run(50); ck("manettes sans effet si desarme",sum()==0);
+ ordre("arm"); piloter(500,100,0,0,0); ck("manettes sans effet hors pilotage",sum()==0&&etat==ARME);
+ ordre("pilote"); piloter(1000,80,0,0,0); ck("gaz bloques tant qu'ils n'ont pas ete a zero",modePilote&&sum()==0&&etat==ARME);
+ piloter(100,0,0,0,0); piloter(500,100,0,0,0); ck("montee progressive",gaz>4&&gaz<9);
+ piloter(3000,100,0,0,0); ck("gaz brides a 25 %",fabsf(gaz-25)<.01&&DUTY[1]<=358);
+ piloter(500,50,100,0,0); ck("manette a droite -> M1 M4 (gauche) poussent plus",fabsf(cibleRoulis-10)<.2&&DUTY[1]>DUTY[3]+50&&DUTY[7]>DUTY[4]+50);
+ piloter(500,50,0,100,0); ck("manette en avant -> M3 M4 (arriere) poussent plus",fabsf(cibleTangage-10)<.2&&DUTY[4]>DUTY[1]+50&&DUTY[7]>DUTY[3]+50);
+ piloter(500,50,0,0,100); ck("rotation a gauche -> M1 M3 poussent plus",DUTY[1]>DUTY[3]&&DUTY[4]>DUTY[7]);
+ piloter(800,50,0,0,0); ck("manettes lachees -> retour a plat",fabsf(cibleRoulis)<.1&&fabsf(cibleTangage)<.1&&sum()>0);
+ man(0,0,0,0); run(10); ck("gaz a zero : coupure immediate",sum()==0&&etat==ARME); 
+ piloter(1000,50,0,0,0); long vieux=np-5; char bv[60]; snprintf(bv,60,"P %ld 0 100 100 100",vieux); pq(bv); run(20); ck("paquet en retard ignore",gazDemande>10&&roulisDemande==0);
+ for(const char*x:{"P 99999 101 0 0 0","P 99999 -1 0 0 0","P 99999 50 200 0 0","P 99999 50 0 0","P 99999 50 0 0 0 7","P a b c d e"})pq(x); run(20); ck("manettes invalides ignorees",dernierNumeroManettes==np&&fabsf(gazDemande-12.5)<.01);
+ piloter(12000,40,0,0,0); ck("pilotage continu au-dela de 10 s",etat==ARME&&sum()>0);
+ man(40,100,100,0); run(20); for(int i=0;i<3;i++){pq("H");run(100);} ck("silence 0,3 s -> a plat, moteurs actifs",etat==ARME&&roulisDemande==0&&sum()>0);
+ for(int i=0;i<3;i++){pq("H");run(100);} ck("manettes muettes 0,5 s -> desarme malgre la presence",etat==DESARME&&sum()==0);
+ ordre("arm"); piloter(100,0,0,0,0); ck("rearmer ne reprend pas le pilotage",!modePilote&&sum()==0);
+ ordre("pilote"); piloter(100,0,0,0,0); piloter(1000,60,0,0,0); pq("X"); loop(); ck("arret d'urgence en pilotage",etat==URGENCE&&sum()==0); piloter(500,60,0,0,0); ck("manettes sans effet apres l'arret",sum()==0);
+ ordre("reset"); ordre("arm"); ordre("pilote"); for(int i=0;i<11000&&etat==ARME;i+=50){man(0,0,0,0);run(50);} ck("gaz a zero pendant 10 s -> desarme",etat==DESARME);
+ ordre("arm"); ordre("pilote"); piloter(100,0,0,0,0); piloter(1000,60,0,0,0); ordre("m1 10"); piloter(200,60,0,0,0); ck("essai moteur quitte le pilotage",!modePilote&&sum()==102);
+ ordre("reset"); ordre("arm"); ordre("pilote"); piloter(100,0,0,0,0); piloter(1000,60,0,0,0); ck("banc : pas d'atterrissage automatique",!MODE_VOL&&sum()>0); ordre("atterrir"); ck("banc : atterrir coupe aussitot",etat==DESARME&&sum()==0&&!atterrissage);
  // ---- batterie
  auto bat=[&](double v){MV=(int)(v*500);}; auto neuf=[&](double v){bat(0);cmd("desarm");cmd("reset");run(200);bat(v);run(200);};
  clean(); neuf(0); ck("USB seul : batterie non mesuree",batterie==BATT_ABSENTE); cmd("arm"); ck("USB seul : armement permis avec avertissement",etat==ARME&&has("non mesuree"));

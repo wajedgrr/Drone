@@ -2,7 +2,7 @@
 
 **Hélices retirées pendant toute la fiche.** Arrêtez-vous à la première étape qui échoue.
 
-Firmware : `firmware/ESP32C3_Drone_V0_5`. Câblage : `hardware/wiring/cablage.md`.
+Firmware : `firmware/ESP32C3_Drone_V0_7`. Câblage : `hardware/wiring/cablage.md`.
 
 ## Préparation
 
@@ -83,6 +83,30 @@ Voir `mobile_app/README.md`. Commencez sans batterie.
 | Lever l'arrêt, armer, couper le Wi-Fi du téléphone | Désarmement en 0,5 s (message par USB) | |
 | Armer, puis quitter l'application | Désarmement | |
 | Avec la batterie : essai d'un moteur, puis arrêt d'urgence | Le moteur s'arrête aussitôt | |
+
+### Manettes (batterie branchée, SANS hélices)
+
+Armez, touchez **Ouvrir les manettes**, tenez le drone à plat et montez les gaz vers 60 %.
+
+| Manette | Moteurs qui accélèrent | Résultat |
+|---|---|---|
+| Droite, vers la droite | M1 et M4 | |
+| Droite, vers la gauche | M2 et M3 | |
+| Droite, vers le haut (avancer) | M3 et M4 | |
+| Droite, vers le bas (reculer) | M1 et M2 | |
+| Gauche, vers la gauche (rotation à gauche) | M1 et M3 | |
+| Gauche, vers la droite (rotation à droite) | M2 et M4 | |
+
+| Essai | Attendu | Résultat |
+|---|---|---|
+| Lever le doigt droit | Les quatre moteurs reviennent à la même puissance | |
+| Couper le Wi-Fi du téléphone | Arrêt en 0,5 s environ | |
+
+### Atterrissage automatique
+
+Ne le testez pas au banc : `MODE_VOL` reste à `false`, et une liaison perdue ou une batterie vide **coupe les moteurs aussitôt**. En vol (`MODE_VOL = true`), les mêmes défauts déclenchent une descente d'environ 0,5 m/s.
+
+Sans capteur d'altitude, cette descente reste approximative. Sur le modèle, le drone touche le sol entre 0,4 et 1,4 m/s, mais il peut d'abord monter si l'accéléromètre est mal calibré ou si la panne arrive en pleine montée. Calibrez avant chaque vol et gardez l'arrêt d'urgence à portée de main.
 
 ## 6. Mesures pour la suite
 

@@ -1,8 +1,8 @@
 # Application Mini Drone
 
-Application Flutter (Android, iOS) pour les essais au banc du drone, **sans hélices**. Elle demande le firmware `ESP32C3_Drone_V0_5`. Ce n'est pas une radiocommande de vol.
+Application Flutter (Android, iOS) pour les essais au banc du drone, **sans hélices**. Elle demande le firmware `ESP32C3_Drone_V0_7`. Les gaz sont bridés à 25 % : le drone ne peut pas décoller.
 
-Elle affiche les angles, la puissance des moteurs et la tension, et permet de calibrer, d'armer, d'essayer un moteur, de lancer la stabilisation et de tout arrêter.
+Elle affiche les angles, la puissance des moteurs et la tension, et permet de calibrer, d'armer, d'essayer un moteur, de lancer la stabilisation, de piloter aux manettes et de tout arrêter.
 
 ## Utilisation
 
@@ -11,6 +11,17 @@ Elle affiche les angles, la puissance des moteurs et la tension, et permet de ca
 3. Ouvrez l'application et touchez **Se connecter**.
 
 Le drone se désarme si l'application ne répond plus pendant 0,5 s, ou si elle passe en arrière-plan.
+
+## Manettes
+
+Armez le drone, puis touchez **Ouvrir les manettes**.
+
+| Manette | Haut / bas | Gauche / droite |
+|---|---|---|
+| Gauche | Gaz : restent où vous les laissez | Rotation : revient au centre |
+| Droite | Avancer / reculer, 10° au maximum | Côtés, 10° au maximum |
+
+Le drone revient à plat quand vous levez le doigt droit. Quitter l'écran des manettes le désarme. En vol (`MODE_VOL` dans le firmware), il se poserait à la place ; la démo montre ce comportement.
 
 ## Installer sur un téléphone Android
 

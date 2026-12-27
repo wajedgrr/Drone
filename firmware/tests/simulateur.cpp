@@ -1,4 +1,4 @@
-// Firmware V0.5 execute en temps reel sur PC, avec un faux MPU6050 et une vraie prise UDP.
+// Firmware V0.7 execute en temps reel sur PC, avec un faux MPU6050 et une vraie prise UDP.
 // Permet d'essayer l'application sans carte. Voir lancer_simulateur.py.
 #include <Arduino.h>
 #include <Wire.h>

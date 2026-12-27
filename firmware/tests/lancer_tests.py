@@ -1,4 +1,4 @@
-"""Teste le firmware V0.5 sur PC, sans carte. Usage : python firmware/tests/lancer_tests.py
+"""Teste le firmware V0.7 sur PC, sans carte. Usage : python firmware/tests/lancer_tests.py
 
 Necessite g++ (dans le PATH, ou MSYS2 dans C:/msys64/ucrt64).
 """
@@ -11,10 +11,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ICI = Path(__file__).resolve().parent
-INO = ICI.parent / "ESP32C3_Drone_V0_5" / "ESP32C3_Drone_V0_5.ino"
+INO = ICI.parent / "ESP32C3_Drone_V0_7" / "ESP32C3_Drone_V0_7.ino"
 
 # Copie de vol, jamais ecrite dans le projet : puissance debridee et integrale active.
 DEBRIDAGE = {
+    "MODE_VOL = false": "MODE_VOL = true",
     "GAZ_MAX = 25": "GAZ_MAX = 70",
     "PUISSANCE_STAB_MAX = 35.0f": "PUISSANCE_STAB_MAX = 100.0f",
     "KI_ATT = 0.0f, KI_LACET = 0.0f": "KI_ATT = 150.0f, KI_LACET = 4.0f",
@@ -41,6 +42,9 @@ def main():
         vol = Path(tmp) / "vol.ino"
         vol.write_text(code, encoding="utf-8")
 
+        haut = Path(tmp) / "haut.ino"  # assez de gaz pour un drone lourd ou des moteurs faibles
+        haut.write_text(code.replace("GAZ_MAX = 70", "GAZ_MAX = 95"), encoding="utf-8")
+
         def lancer(cas):
             nom, ino = cas
             exe = Path(tmp) / f"{nom}.exe"
@@ -53,7 +57,7 @@ def main():
             return nom, r.returncode, r.stdout
 
         with ThreadPoolExecutor() as pool:
-            resultats = list(pool.map(lancer, [("test_securites", INO), ("test_boucle_fermee", vol)]))
+            resultats = list(pool.map(lancer, [("test_securites", INO), ("test_boucle_fermee", vol), ("test_vol", haut)]))
 
     for nom, _, sortie in resultats:
         print(f"===== {nom}\n{sortie}")

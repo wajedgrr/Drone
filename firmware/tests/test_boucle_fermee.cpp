@@ -1,4 +1,4 @@
-// Stabilisation du firmware V0.5 contre un modele du drone (copie debridee, PC uniquement).
+// Stabilisation du firmware V0.7 contre un modele du drone (copie debridee, PC uniquement).
 #include <Arduino.h>
 #include <Wire.h>
 #include <esp_task_wdt.h>
@@ -26,4 +26,18 @@ int main(){ setup(); double e[4]={1,1,1,1},m5[4]={1.05,.95,.95,1.05},m10[4]={1,1
  test("roulis+tangage+lacet",15,-15,20,e,.045,1,-1,true); test("moteurs G/D +-5 %",0,0,0,m5,.045,1,-1,true); test("moteur 3 a -10 %",0,0,0,m10,.045,1,-1,true);
  test("inertie x0,7",20,10,0,e,.045,.7,-1,true); test("inertie x1,5",20,10,0,e,.045,1.5,-1,true); test("moteurs lents 70 ms",20,10,0,e,.07,1,-1,true); test("cumul",10,-10,0,c,.055,.8,-1,true);
  test("signe roulis inverse (doit echouer)",5,0,0,e,.045,1,0,false); test("signe tangage inverse (doit echouer)",0,5,0,e,.045,1,1,false); test("signe lacet inverse (doit echouer)",0,0,5,e,.045,1,2,false);
+ // ---- pilotage par les manettes, contre le modele du drone
+ {
+  const double s[4]={1.03,.98,.99,1.02}; long n=0; for(int i=0;i<3;i++){w[i]=an[i]=0;Wire.rate[i]=0;} for(double&t:T)t=0; Wire.roll=Wire.pitch=0;
+  snd("desarm\nreset\ncal\n"); loop(); udp.rx.push_back("C 1 arm"); udp.rx.push_back("C 2 pilote"); loop(); loop();
+  auto vol=[&](int ms,int g,int r,int t,int l){ double mx=0; for(int i=0;i<ms*2;i++){ if(i%100==0){char b[60];snprintf(b,60,"P %ld %d %d %d %d",++n,g,r,t,l);udp.rx.push_back(b);} loop();NOW+=500;phys(.0005,s,.045,1,-1);mx=max(mx,max(fabs(an[0]),fabs(an[1])));} return mx; };
+  auto v=[&](const char*nom,bool b){printf("%s %-36s roulis %.1f tangage %.1f\n",b&&etat==ARME?"OK  ":"FAIL",nom,an[0],an[1]);fails+=!(b&&etat==ARME);};
+  vol(100,0,0,0,0); double mx=vol(4000,93,0,0,0); v("pilotage : montee des gaz a plat",mx<8&&fabs(an[0])<1&&fabs(an[1])<1);
+  mx=vol(2000,93,100,0,0); v("pilotage : 10 deg a droite",fabs(an[0]-10)<1&&fabs(an[1])<1&&mx<14);
+  mx=vol(2000,93,0,0,0); v("pilotage : manette lachee",fabs(an[0])<1&&fabs(an[1])<1);
+  vol(2000,93,-50,100,0); v("pilotage : gauche et avant",fabs(an[0]+5)<1&&fabs(an[1]-10)<1);
+  vol(1500,93,0,0,0); double y0=an[2]; vol(2000,93,0,0,50); double dy=an[2]-y0; printf("     rotation de %.0f deg en 2 s (demande : 60)\n",dy); v("pilotage : rotation a gauche 30 deg/s",dy>48&&dy<66&&fabs(an[0])<2);
+  // Le cap vise avance encore pendant le freinage : 30^2 / (2 x 120) = 3,75 deg.
+  double depart=lacetVoulu,haut=an[2]; for(int q=0;q<30;q++){vol(100,93,0,0,0);haut=max(haut,an[2]);} double cap=lacetVoulu; printf("     apres rotation : freinage %.1f deg, depassement %.1f deg, erreur finale %.1f deg\n",cap-depart,haut-cap,an[2]-cap); v("pilotage : cap tenu apres rotation",fabs(cap-depart-3.75)<1&&haut-cap<3&&fabs(an[2]-cap)<1);
+ }
  printf(fails?"%d ECHEC(S)\n":"TOUT PASSE\n",fails); return fails;}

@@ -37,6 +37,24 @@ void main() {
     lien.commander('stab 15');
     await attendre(() => lien.telemetrie!.moteurs.every((m) => m > 0), 'stabilisation');
 
+    // Pilotage : au-delà des 0,5 s de silence tolérées, puis arrêt par la page.
+    expect(lien.demarrerPilotage(), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(lien.telemetrie!.moteurs, everyElement(0));
+    lien.gaz = 0.8;
+    await Future<void>.delayed(const Duration(milliseconds: 2500));
+    expect(etat('ARME'), isTrue);
+    double cote(int a, int b) => lien.telemetrie!.moteurs[a] + lien.telemetrie!.moteurs[b];
+    lien.manetteRoulis = 1; // cible 10° à droite, le drone reste sous 6° : la gauche doit pousser
+    await attendre(() => cote(0, 3) > cote(1, 2) + 5, 'réaction à la manette');
+    lien.arreterPilotage();
+    await attendre(() => etat('DESARME'), 'fin du pilotage');
+    expect(lien.telemetrie!.moteurs, everyElement(0));
+    lien.commander('arm');
+    await attendre(() => etat('ARME'), 'réarmement');
+    lien.demarrerPilotage();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+
     // Arrêt d'urgence, confirmé par le drone.
     final h = Stopwatch()..start();
     lien.arretUrgence();
