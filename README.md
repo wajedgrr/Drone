@@ -4,6 +4,8 @@ Mini drone à quatre moteurs piloté par un ESP32-C3 : simulation en Python, fir
 
 **État : essais au banc, sans hélices.** Le firmware est bridé et ne peut pas voler. Il a été testé sur PC, pas encore sur une carte. La simulation utilise des valeurs supposées : elle ne prouve pas que le vrai drone volera.
 
+**Réglementation :** renseignez-vous avant tout vol. En Tunisie, une autorisation préalable semble nécessaire, voir `hardware/pieces.md`.
+
 ## Contenu
 
 | Dossier | Contenu |
