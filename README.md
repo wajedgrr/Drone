@@ -14,6 +14,7 @@ Mini drone à quatre moteurs piloté par un ESP32-C3 : simulation en Python, fir
 | `mobile_app` | Application Flutter pour les essais au banc |
 | `firmware/tests` | Tests du firmware sur PC |
 | `hardware/pieces.md` | Liste d'achat, poids et calculs |
+| `hardware/chassis` | Châssis à imprimer et montage |
 | `hardware/wiring/cablage.md` | Brochage et câblage |
 | `documentation/essais_banc.md` | Fiche d'essai à suivre et à remplir |
 

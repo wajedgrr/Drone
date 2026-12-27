@@ -44,6 +44,8 @@ Choix fait pour le firmware et la simulation actuels : 4 moteurs à balais, batt
 | Pièce | Qté |
 |---|---|
 | Fil silicone 24 AWG (batterie, moteurs) et 30 AWG (signaux) | 1 m de chaque |
+| Élastiques pour la batterie | 4 |
+| Filament PETG (environ 15 g par châssis) | 1 bobine |
 | Cavalier 2 broches (2,54 mm), entre régulateur et 3V3 | 1 |
 | Petite plaque à trous ou adaptateurs SOT-23 | 1 |
 | Mousse adhésive pour le MPU6050 (vibrations) | 1 |
@@ -59,20 +61,20 @@ Choix fait pour le firmware et la simulation actuels : 4 moteurs à balais, batt
 | 4 moteurs | 20,8 g | Vendeur : 5,2 g pièce |
 | Batterie | 14 g | Vendeur : 12 à 14 g |
 | VL53L1X et régulateur | 1,1 g | Pololu : 0,5 g et 0,6 g |
-| Châssis imprimé | 12 g | Estimation, à ne pas dépasser |
+| Châssis et pieds imprimés | 14 g | Modèle 3D, voir `hardware/chassis` |
 | Fils et connecteur | 4 g | Estimation |
 | ESP32-C3 et MPU6050 | 5 g | Estimation |
 | MOSFET, diodes, condensateur | 2,5 g | Estimation |
 | Hélices | 2,4 g | Estimation |
-| **Total** | **environ 62 g** | Simulation : 60 g |
+| **Total** | **environ 64 g** | Simulation : 60 g |
 
 ## Calculs
 
 | Grandeur | Résultat | Avis |
 |---|---|---|
-| Poussée totale ÷ poids, moteurs de 35 g | 2,3 | Correct (viser 2) |
+| Poussée totale ÷ poids, moteurs de 35 g | 2,2 | Correct (viser 2) |
 | Même calcul, mauvais moteurs de 30 g | 1,9 | Limite |
-| Courant en vol stationnaire | 3,5 à 4,3 A | |
+| Courant en vol stationnaire | 3,6 à 4,5 A | |
 | Courant maximal | environ 11 A | Batterie 600 mAh 30C : 18 A |
 | Autonomie | **environ 5 min** | Le calcul donne 6,5 à 8 min ; un drone réel presque identique tient 5 à 6 min avec 650 mAh |
 | Échauffement d'un MOSFET à 2,8 A | 0,4 W | Limite : 1,4 W |
