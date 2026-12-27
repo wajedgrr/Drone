@@ -23,6 +23,10 @@ Firmware : `firmware/ESP32C3_Drone_V0_8`. Câblage : `hardware/wiring/cablage.md
 | Rotation vers la **gauche** | Lacet **augmente** | |
 | À plat pendant 1 min | Dérive du lacet, en degrés : | |
 
+Si le roulis ou le tangage réagit au mauvais mouvement ou dans le mauvais sens, corrigez `ROTATION_IMU` (voir `hardware/wiring/cablage.md`), puis refaites toute cette partie.
+
+Le gyroscope dérive en chauffant : attendez une minute après la mise sous tension, puis tapez `cal` avant chaque essai.
+
 ## 2. Sécurités (USB seul, sans batterie)
 
 | Essai | Attendu | Résultat |

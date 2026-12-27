@@ -28,7 +28,7 @@ void pas(){ loop(); NOW+=500; phys(.0005); }
 // Un pilote ideal amene le drone a l'altitude et a la vitesse verticale voulues.
 void piloter(double ms,double zc,double vc,int r=0){ for(int i=0;i<ms*2;i++){ if(i%100==0){ double a=z<zc?min(1.5,2*(zc-z)):max(-1.5,2*(zc-z)); if(vc!=0)a=vc; double f=1+.25*(a-vz); double u=pow(max(0.,f)*c.masse*G/(4*.35*c.force),1./EXPO); char b[60]; snprintf(b,60,"P %ld %d %d 0 0",++np,min(100,(int)lround(u*100/GAZ_MAX*100)),r); udp.rx.push_back(b);} pas(); } }
 void decoller(const Cas&k,double h){ c=k; Wire.tof=k.tof; Wire.tofMin=k.tofMin; Wire.aberrant=0; Wire.tofFige=Wire.tofInvalide=false; socle=0; Wire.tofZ=.03; Wire.libre=false; Wire.roll=Wire.pitch=0; MV=2000; perte=0; for(int i=0;i<3;i++){w[i]=an[i]=0;Wire.rate[i]=0;} Wire.bias[0]=2; for(double&t:T)t=0; z=vz=vx=vy=choc=0; Wire.f[0]=Wire.f[1]=0;Wire.f[2]=1;
- snd("desarm\nreset\ncal\n"); loop(); Wire.bias[0]+=k.derive; Wire.aberrant=k.aberrant; for(int i=0;i<6000;i++)pas(); /* batterie rechargee */ ordre("arm"); ordre("pilote"); for(int i=0;i<20;i++)pas();
+ snd("desarm\nreset\ncal\n"); loop(); {float q[3]={(float)k.derive,0,0};Wire.tourner(q);Wire.bias[0]+=q[0];Wire.bias[1]+=q[1];} /* derive en roulis, dans les axes du drone */ Wire.aberrant=k.aberrant; for(int i=0;i<6000;i++)pas(); /* batterie rechargee */ ordre("arm"); ordre("pilote"); for(int i=0;i<20;i++)pas();
  char b[60]; snprintf(b,60,"P %ld 0 0 0 0",++np); udp.rx.push_back(b); pas(); piloter(3000+h*1000,h,0); }
 void ck(const char*n,bool b){printf("%s %s\n",b?"OK  ":"FAIL",n);fails+=!b;}
 double depart,sommet;
@@ -42,9 +42,9 @@ double poser(const char*nom,const Cas&k,double h,double vc,int cause,double choc
  sommet=zmax; haut=z; coupe=haut>.05; double duree=(NOW-t0)/1e6,arret=sol?(NOW-sol)/1e6:-1; for(int i=0;i<400;i++)pas(); bool m0=DUTY[1]+DUTY[3]+DUTY[4]+DUTY[7]==0;
  bool ok=!coupe&&etat==DESARME&&m0&&choc<chocMax&&tiltMax<20&&duree<dureeMax&&Serial.out.find("ATTERRISSAGE")!=std::string::npos;
  printf("%s %-42s de %.1f m (%+.1f m/s) : monte a %.1f m, %4.1f s, choc %.2f m/s, arret %.1f s apres, incl. %.0f%s\n",ok?"OK  ":"FAIL",nom,z0,v0,zmax,duree,choc,arret,tiltMax,coupe?" COUPE EN L'AIR":""); fails+=!ok; return choc; }
-int main(int argc,char**argv){ if(argc>1)EXPO=atof(argv[1]);  setup(); Cas n;
+int main(int argc,char**argv){ if(argc>1)EXPO=atof(argv[1]); if(argc>2)Wire.rot=atoi(argv[2]);  setup(); Cas n;
  // ---- pilotage : l'angle reel, pas seulement l'angle estime
- for(double d:{0.,.5}){ Cas k; k.derive=d; decoller(k,3); double mx=0; tiltMax=0; piloter(2000,3,0,100); mx=an[0]; piloter(3000,3,0); printf("     derive %.1f deg/s : manette 10 deg -> %.1f deg reels, lachee -> %.1f\n",d,mx,an[0]); ck("vol : angle reel correct",fabs(mx-10)<5&&tiltMax<16&&fabs(an[0])<4); }
+ for(double d:{0.,.5,-.5}){ Cas k; k.derive=d; decoller(k,3); double mx=0; tiltMax=0; piloter(2000,3,0,100); mx=an[0]; piloter(3000,3,0); printf("     derive %.1f deg/s : manette 10 deg -> %.1f deg reels, lachee -> %.1f\n",d,mx,an[0]); if(d<0)ck("LIMITE : derive defavorable, angle sous 20 deg",tiltMax<20&&fabs(an[0])<10); else ck("vol : angle reel correct",fabs(mx-10)<5&&tiltMax<16&&fabs(an[0])<4); }
  // ---- atterrissage
  poser("liaison perdue",n,1,0,LIAISON); poser("liaison perdue",n,3,0,LIAISON); poser("liaison perdue, haut",n,6,0,LIAISON);
  poser("batterie vide",n,3,0,BATTERIE); poser("demande du pilote",n,2,0,COMMANDE);

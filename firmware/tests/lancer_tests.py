@@ -48,8 +48,14 @@ def main():
         haut.write_text(code.replace("GAZ_MAX = 70", "GAZ_MAX = 95"), encoding="utf-8")
 
         def lancer(cas):
-            nom, ino = cas
-            exe = Path(tmp) / f"{nom}.exe"
+            nom, ino, rotation = cas
+            exe = Path(tmp) / f"{nom}_{rotation}.exe"
+            if rotation:  # carte MPU6050 tournee, avec le reglage qui correspond
+                code = ino.read_text(encoding="utf-8")
+                if code.count("ROTATION_IMU = 0;") != 1:
+                    sys.exit("Reglage introuvable dans le firmware : ROTATION_IMU")
+                ino = Path(tmp) / f"{nom}_{rotation}.ino"
+                ino.write_text(code.replace("ROTATION_IMU = 0;", f"ROTATION_IMU = {rotation};"), encoding="utf-8")
             r = subprocess.run([gpp, "-std=c++17", "-O1", "-Wall", "-Wextra", f"-I{ICI / 'mock'}", f"-I{INO.parent}",
                                 f'-DINO="{ino.as_posix()}"', str(ICI / f"{nom}.cpp"), "-o", str(exe)],
                                env=env, capture_output=True, text=True)
@@ -60,14 +66,16 @@ def main():
                 return nom, r.returncode, r.stdout
             # Memes essais avec des moteurs differents : poussee = commande ^ exposant.
             code, sortie = 0, ""
-            for exposant in EXPOSANTS_MOTEURS:
-                r = subprocess.run([str(exe), exposant], env=env, capture_output=True, text=True)
+            for exposant in (["1"] if rotation else EXPOSANTS_MOTEURS):
+                r = subprocess.run([str(exe), exposant, str(rotation)], env=env, capture_output=True, text=True)
                 code |= r.returncode
-                sortie += f"--- moteurs : poussee = commande ^ {exposant}\n{r.stdout}"
+                sortie += f"--- moteurs : poussee = commande ^ {exposant}, MPU6050 tourne de {rotation} deg\n{r.stdout}"
             return nom, code, sortie
 
-        with ThreadPoolExecutor() as pool:
-            resultats = list(pool.map(lancer, [("test_securites", INO), ("test_boucle_fermee", vol), ("test_vol", haut)]))
+        cas = [("test_securites", INO, 0)]
+        cas += [(nom, ino, r) for r in (0, 90, 180, 270) for nom, ino in (("test_boucle_fermee", vol), ("test_vol", haut))]
+        with ThreadPoolExecutor(3) as pool:
+            resultats = list(pool.map(lancer, cas))
 
     for nom, _, sortie in resultats:
         print(f"===== {nom}\n{sortie}")

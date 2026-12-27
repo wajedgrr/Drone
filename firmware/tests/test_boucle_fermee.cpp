@@ -22,7 +22,7 @@ void test(const char*n,double r,double p,double y,const double*sc,double tau,dou
  while(NOW-t0<7500000){loop();NOW+=500;phys(.0005,sc,tau,in,flip); if(etat!=ARME){cut=true;break;}
   double m=max(fabs(an[0]),fabs(an[1])); mxt=max(mxt,m); if(NOW-t0>5000000) worst=max(worst,max(m,fabs(an[2]-y0-y)));}
  bool ok=!cut&&worst<3; printf("%s %-36s ecart final %.2f deg, angle max %.1f, %s\n",ok==expect?"OK  ":"FAIL",n,worst,mxt,cut?"COUPURE":"stable"); fails+=ok!=expect;}
-int main(int argc,char**argv){ if(argc>1)EXPO=atof(argv[1]);  setup(); double e[4]={1,1,1,1},m5[4]={1.05,.95,.95,1.05},m10[4]={1,1,.9,1},c[4]={.95,.86,.86,.95};
+int main(int argc,char**argv){ if(argc>1)EXPO=atof(argv[1]); if(argc>2)Wire.rot=atoi(argv[2]);  setup(); double e[4]={1,1,1,1},m5[4]={1.05,.95,.95,1.05},m10[4]={1,1,.9,1},c[4]={.95,.86,.86,.95};
  test("roulis 20 deg",20,0,0,e,.045,1,-1,true); test("tangage -20 deg",0,-20,0,e,.045,1,-1,true); test("lacet +30 deg",0,0,30,e,.045,1,-1,true);
  test("roulis+tangage+lacet",15,-15,20,e,.045,1,-1,true); test("moteurs G/D +-5 %",0,0,0,m5,.045,1,-1,true); test("moteur 3 a -10 %",0,0,0,m10,.045,1,-1,true);
  test("inertie x0,7",20,10,0,e,.045,.7,-1,true); test("inertie x1,5",20,10,0,e,.045,1.5,-1,true); test("moteurs lents 70 ms",20,10,0,e,.07,1,-1,true); test("cumul",10,-10,0,c,.055,.8,-1,true);

@@ -30,7 +30,16 @@ Brochage utilisé par les firmwares V0.2 à V0.8. Vérifiez que votre carte ESP3
 | SCL | GPIO6 |
 | AD0 | GND (adresse 0x68) |
 
-Orientation : **X vers l'avant, Y vers la gauche, puce vers le haut**, au plus près du centre du drone.
+Orientation : **puce vers le haut**, au plus près du centre du drone. Les flèches X et Y sont imprimées sur la carte. Réglez `ROTATION_IMU` dans le firmware selon la flèche X, vue de dessus :
+
+| Flèche X vers | `ROTATION_IMU` |
+|---|---|
+| L'avant | 0 (valeur actuelle) |
+| La gauche | 90 |
+| L'arrière | 180 |
+| La droite | 270 |
+
+Un mauvais réglage rend le drone incontrôlable : faites toujours la partie 1 de `documentation/essais_banc.md` après un changement.
 
 ## VL53L1X (altitude, facultatif)
 

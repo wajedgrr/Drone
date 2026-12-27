@@ -14,7 +14,7 @@
 | Batterie | 60 × 19 × 7 mm |
 | VL53L1X | 13 × 18 mm |
 
-**MPU6050 :** la flèche X de la carte doit pointer vers l'avant et Y vers la gauche. Le logement ne permet pas de tourner la carte d'un quart de tour. Si les flèches ne correspondent pas, ne montez pas la carte ainsi : il faut adapter le châssis ou le firmware.
+**MPU6050 :** le logement ne permet pas de tourner la carte d'un quart de tour. Montez-la dans le sens où elle entre, puce vers le haut, puis réglez `ROTATION_IMU` dans le firmware selon ses flèches. Voir `hardware/wiring/cablage.md`.
 
 ## Impression
 

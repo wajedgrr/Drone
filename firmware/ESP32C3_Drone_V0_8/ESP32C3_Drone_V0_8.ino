@@ -122,6 +122,11 @@ const float SENS[4] = {1, -1, 1, -1};               // signe du couple de lacet
 
 // ---------------------------------------------------------------- MPU6050
 const uint8_t MPU = 0x68;
+// Vers ou pointe la fleche X de la carte, vue de dessus, puce vers le haut :
+// 0 = avant, 90 = gauche, 180 = arriere, 270 = droite.
+const int ROTATION_IMU = 0;
+static_assert(ROTATION_IMU == 0 || ROTATION_IMU == 90 || ROTATION_IMU == 180 || ROTATION_IMU == 270,
+              "ROTATION_IMU : 0, 90, 180 ou 270");
 const float GYRO_LSB = 65.5f;     // +-500 deg/s
 const float ACCEL_LSB = 4096.0f;  // +-8 g
 
@@ -330,7 +335,22 @@ bool initialiserImu() {
   return true;
 }
 
-// Lit une mesure. Le biais du gyroscope est retire.
+// Passe des axes de la carte MPU6050 a ceux du drone.
+void tournerImu(float v[3]) {
+  const float x = v[0], y = v[1];
+  if (ROTATION_IMU == 90) {
+    v[0] = -y;
+    v[1] = x;
+  } else if (ROTATION_IMU == 180) {
+    v[0] = -x;
+    v[1] = -y;
+  } else if (ROTATION_IMU == 270) {
+    v[0] = y;
+    v[1] = -x;
+  }
+}
+
+// Lit une mesure, dans les axes du drone. Le biais du gyroscope est retire.
 bool lireImu() {
   uint8_t b[14];
   if (!lireRegs(0x3B, b, 14)) return false;
@@ -342,8 +362,11 @@ bool lireImu() {
 
   for (int i = 0; i < 3; i++) {
     accel[i] = (int16_t)((b[2 * i] << 8) | b[2 * i + 1]) / ACCEL_LSB;
-    gyro[i] = (int16_t)((b[2 * i + 8] << 8) | b[2 * i + 9]) / GYRO_LSB - biais[i];
+    gyro[i] = (int16_t)((b[2 * i + 8] << 8) | b[2 * i + 9]) / GYRO_LSB;
   }
+  tournerImu(accel);
+  tournerImu(gyro);
+  for (int i = 0; i < 3; i++) gyro[i] -= biais[i];
   return true;
 }
 
