@@ -21,11 +21,11 @@ Firmware : `firmware/ESP32C3_Drone_V0_8`. Câblage : `hardware/wiring/cablage.md
 | Côté **droit** vers le bas | Roulis **augmente** | |
 | **Nez** vers le bas | Tangage **augmente** | |
 | Rotation vers la **gauche** | Lacet **augmente** | |
-| À plat pendant 1 min | Dérive du lacet, en degrés : | |
+| `etat` juste après `cal`, puis après 5 min à plat | Changement de chaque biais, en deg/s : | |
 
 Si le roulis ou le tangage réagit au mauvais mouvement ou dans le mauvais sens, corrigez `ROTATION_IMU` (voir `hardware/wiring/cablage.md`), puis refaites toute cette partie.
 
-Le gyroscope dérive en chauffant : attendez une minute après la mise sous tension, puis tapez `cal` avant chaque essai.
+Le gyroscope dérive en chauffant. Drone désarmé, posé et immobile, le firmware corrige cette dérive tout seul. **Avant chaque essai moteur, laissez donc le drone posé sans y toucher pendant au moins 5 secondes.**
 
 ## 2. Sécurités (USB seul, sans batterie)
 

@@ -115,5 +115,10 @@ int main(){
  neuf(4.0); cmd("arm"); cmd("m1 10"); snd("x"); loop(); bat(3.0); run(3000); ck("batterie vide ne leve pas l'arret d'urgence",etat==URGENCE);
  neuf(3.4); vie(100); udp.tx.clear(); vie(200); ck("etat de la batterie transmis",recu(" 3.40 2"));
  neuf(4.0);
+ // ---- derive du gyroscope, drone desarme (Wire.rate sans changement d'angle = derive)
+ clean(); float b0=biais[0],b2=biais[2]; Wire.rate[0]=.5; Wire.rate[2]=-.4; run(8000); ck("derive au sol corrigee",fabs(biais[0]-b0-.5)<.05&&fabs(biais[2]-b2+.4)<.05);
+ clean(); b0=biais[0]; Wire.rate[0]=.6; for(int i=0;i<200;i++){Wire.roll+=.03;run(50);} ck("inclinaison lente a la main : pas prise pour une derive",fabs(biais[0]-b0)<.05&&fabs(roulis-Wire.roll)<1);
+ clean(); b2=biais[2]; Wire.rate[2]=5; run(4000); ck("rotation franche : pas prise pour une derive",fabs(biais[2]-b2)<.05);
+ clean(); cmd("arm"); cmd("stab 15"); b0=biais[0]; Wire.rate[0]=.5; run(4000); ck("moteurs en marche : biais inchange",etat==ARME&&biais[0]==b0); clean();
  printf("chien de garde : intervalle max %.0f ms\n",MAXGAP/1000.); ck("chien de garde nourri < 1000 ms",MAXGAP<1000000);
  printf(fails?"%d ECHEC(S)\n":"TOUT PASSE\n",fails); return fails;}

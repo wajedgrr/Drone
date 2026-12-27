@@ -63,6 +63,10 @@ const int LECTURES_FIGEES_MAX = 25;             // lectures identiques de suite 
 const int CALIB_MESURES = 500;                  // 2 s
 const float CALIB_ECART_MAX = 3.0f;             // deg/s, max - min autorise
 const float CALIB_BIAIS_MAX = 25.0f;            // deg/s
+// Drone desarme et immobile : la derive du gyroscope est corrigee en continu.
+const int DERIVE_MESURES = 250;                 // 1 s
+const float DERIVE_MAX = 1.0f;                  // deg/s, au-dela c'est un mouvement
+const float DERIVE_ACCEL_MAX = 0.004f;          // g, changement d'inclinaison autorise en 1 s
 
 // ---------------------------------------------------------------- Batterie LiPo 1S
 // Mettre false seulement si le pont diviseur n'est pas monte : plus aucune protection.
@@ -431,6 +435,44 @@ bool calibrer() {
   return true;
 }
 
+// Au sol, moteurs arretes, un gyroscope immobile doit indiquer zero : le reste est de la derive.
+// L'accelerometre verifie que le drone n'est pas incline lentement a la main.
+void suivreDerive() {
+  static int n = 0;
+  static bool reference = false, enAttente = false;
+  static float derive[3];  // mesuree pendant la seconde precedente
+  static float somme[3], mini[3], maxi[3], sommeAccel[3], accelAvant[3];
+  if (etat != DESARME) {
+    n = 0;
+    reference = enAttente = false;
+    return;
+  }
+  for (int i = 0; i < 3; i++) {
+    somme[i] = n ? somme[i] + gyro[i] : gyro[i];
+    mini[i] = n ? min(mini[i], gyro[i]) : gyro[i];
+    maxi[i] = n ? max(maxi[i], gyro[i]) : gyro[i];
+    sommeAccel[i] = n ? sommeAccel[i] + accel[i] : accel[i];
+  }
+  if (++n < DERIVE_MESURES) return;
+  n = 0;
+
+  bool immobile = reference;
+  for (int i = 0; i < 3; i++) {
+    const float a = sommeAccel[i] / DERIVE_MESURES;
+    if (fabsf(a - accelAvant[i]) > DERIVE_ACCEL_MAX) immobile = false;
+    if (maxi[i] - mini[i] > CALIB_ECART_MAX || fabsf(somme[i] / DERIVE_MESURES) > DERIVE_MAX) immobile = false;
+    accelAvant[i] = a;
+  }
+  reference = true;
+  // Corrige seulement si la seconde suivante est immobile aussi : sinon c'etait un debut de mouvement.
+  for (int i = 0; i < 3; i++) {
+    const float correction = immobile && enAttente ? 0.8f * derive[i] : 0;
+    biais[i] = constrain(biais[i] + correction, -CALIB_BIAIS_MAX, CALIB_BIAIS_MAX);
+    derive[i] = somme[i] / DERIVE_MESURES - correction;
+  }
+  enAttente = immobile;
+}
+
 void mettreAJourAngles(float dt) {
   roulis += gyro[0] * dt;
   tangage += gyro[1] * dt;
@@ -665,6 +707,7 @@ void afficherEtat() {
                 nomEtat(), imuOk ? "OK" : "ERREUR", calibre ? "OK" : "NON", roulis, tangage, lacet);
   dire("Moteurs %.0f %.0f %.0f %.0f %% | batterie %.2f V (%s)",
                 puissance[0], puissance[1], puissance[2], puissance[3], tension, nomBatterie());
+  dire("Biais du gyroscope %.2f %.2f %.2f deg/s", biais[0], biais[1], biais[2]);
   if (altitudeOk) dire("Altitude %.2f m", altitude);
   else dire("Altitude inconnue (%s)", tofPresent ? "aucune mesure valable" : "capteur absent");
 }
@@ -978,7 +1021,10 @@ void pasImu(float dt) {
     else dire("IMU en panne. Tapez cal.");
     return;
   }
-  if (lu && calibre) mettreAJourAngles(dt);
+  if (lu && calibre) {
+    mettreAJourAngles(dt);
+    suivreDerive();
+  }
 }
 
 void mettreAJourLed() {
