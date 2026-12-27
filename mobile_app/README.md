@@ -24,7 +24,9 @@ Copiez `build/app/outputs/flutter-apk/app-release.apk` sur le téléphone et ouv
 
 ## Essayer sans le drone
 
-Depuis la racine du projet, lancez le firmware simulé :
+**Mode démo :** sur l'écran de connexion, touchez **Essayer sans drone**. Un bandeau jaune reste affiché et rien n'est envoyé sur le réseau.
+
+**Firmware simulé sur PC**, plus fidèle. Depuis la racine du projet :
 
 ```powershell
 .venv\Scripts\python.exe firmware\tests\lancer_simulateur.py

@@ -39,7 +39,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Le bouton d'arrêt n'est plus accessible : on coupe la liaison, ce qui désarme le drone.
-    if (state != AppLifecycleState.resumed && lien.liaison != Liaison.arretee) lien.deconnecter();
+    if (state != AppLifecycleState.resumed && lien.liaison != Liaison.arretee && !lien.demo) {
+      lien.deconnecter();
+    }
   }
 
   Future<void> _connecter() async {
@@ -84,8 +86,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             title: const Text('Mini Drone'),
             actions: [
               if (lien.liaison != Liaison.arretee)
-                TextButton(onPressed: lien.deconnecter, child: const Text('Déconnecter')),
+                TextButton(onPressed: lien.deconnecter, child: Text(lien.demo ? 'Quitter' : 'Déconnecter')),
             ],
+            bottom: lien.demo ? const _BandeauDemo() : null,
           ),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -166,6 +169,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             onPressed: lien.liaison == Liaison.arretee ? _connecter : null,
             child: const Text('Se connecter'),
           ),
+          if (lien.liaison == Liaison.arretee) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(onPressed: lien.demarrerDemo, child: const Text('Essayer sans drone')),
+          ],
         ],
       ),
     );
@@ -297,6 +304,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             onPressed: lien.arretUrgence, // lecteurs d'écran et clavier
             child: Text(lien.arretEnAttente ? 'Arrêt envoyé…' : 'ARRÊT D’URGENCE'),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Reste visible pendant toute la démo, pour ne pas la confondre avec le vrai drone.
+class _BandeauDemo extends StatelessWidget implements PreferredSizeWidget {
+  const _BandeauDemo();
+
+  @override
+  Size get preferredSize => const Size.fromHeight(36);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 36,
+      width: double.infinity,
+      color: const Color(0xFFFFC533),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: const FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          'DÉMO : aucun drone réel n’est commandé',
+          style: TextStyle(color: Colors.black, fontWeight: FontWeight.w600),
         ),
       ),
     );

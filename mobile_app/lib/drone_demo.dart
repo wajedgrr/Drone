@@ -1,0 +1,138 @@
+import 'dart:math' as math;
+
+/// Drone fictif pour essayer l'application sans matériel.
+///
+/// Parle le même protocole que le firmware V0.4 et applique les mêmes règles :
+/// durées, puissances maximales, refus d'armement, arrêt d'urgence.
+class DroneDemo {
+  static const _pas = 0.1; // s, un appel de [avancer]
+  static const _signesX = [1, 1, -1, -1]; // +1 = avant
+  static const _signesY = [1, -1, -1, 1]; // +1 = gauche
+
+  double _temps = 0;
+  String _etat = 'DESARME';
+  double _finCalibration = 0;
+  bool _calibre = true;
+  double _roulis = 0;
+  double _tangage = 0;
+  final _moteurs = List<double>.filled(4, 0);
+  int _gaz = 0;
+  double _finEssai = 0;
+  double _derniereCommande = 0;
+  int? _dernierNumero;
+
+  /// Traite un message de l'application et renvoie les réponses du drone.
+  List<String> recevoir(String message) {
+    if (message == 'X') return _urgence();
+    final m = RegExp(r'^C (\d+) (.+)$').firstMatch(message);
+    if (m == null) return const [];
+    final numero = int.parse(m[1]!);
+    if (numero == _dernierNumero) return ['A $numero'];
+    _dernierNumero = numero;
+    return ['A $numero', ..._executer(m[2]!)];
+  }
+
+  /// Fait passer 0,1 s et renvoie les messages, dont la télémétrie.
+  List<String> avancer() {
+    _temps += _pas;
+    final messages = <String>[];
+    // Le drone oscille doucement, comme tenu à la main.
+    _roulis = 6 * math.sin(_temps * 0.8);
+    _tangage = 4 * math.sin(_temps * 0.5);
+
+    if (!_calibre && _temps >= _finCalibration) {
+      _calibre = true;
+      messages.add('L Calibration OK (démo)');
+    }
+    if (_etat == 'ARME') {
+      if (_temps - _derniereCommande > 10) {
+        _etat = 'DESARME';
+        _couper();
+        messages.add('L DESARME : aucune commande depuis 10 s');
+      } else if (_temps > _finEssai) {
+        _couper();
+      }
+      if (_gaz > 0) _stabiliser();
+    }
+    messages.add(
+      'T $_etat 1 ${_calibre ? 1 : 0} ${_roulis.toStringAsFixed(1)} ${_tangage.toStringAsFixed(1)} 0.0 '
+      '${_moteurs.map((p) => p.toStringAsFixed(0)).join(' ')} 3.90',
+    );
+    return messages;
+  }
+
+  List<String> _urgence() {
+    _couper();
+    if (_etat == 'URGENCE') return const [];
+    _etat = 'URGENCE';
+    return const ["L *** ARRET D'URGENCE : application ***"];
+  }
+
+  List<String> _executer(String commande) {
+    _derniereCommande = _temps;
+    switch (commande) {
+      case 'arm':
+        if (_etat == 'URGENCE') return const ["L Armement refuse : arret d'urgence actif."];
+        if (_etat == 'ARME') return const ['L Armement refuse : deja arme.'];
+        if (!_calibre) return const ['L Armement refuse : non calibre.'];
+        _couper();
+        _etat = 'ARME';
+        return const ['L ARME (démo)'];
+      case 'desarm':
+        if (_etat != 'ARME') return const [];
+        _etat = 'DESARME';
+        _couper();
+        return const ['L DESARME : commande'];
+      case 'reset':
+        if (_etat != 'URGENCE') return const [];
+        _etat = 'DESARME';
+        return const ["L Arret d'urgence leve. Drone desarme."];
+      case 'cal':
+        if (_etat == 'ARME') return const ["L Desarmez d'abord."];
+        _calibre = false;
+        _finCalibration = _temps + 2;
+        return const ['L Calibration : ne touchez pas le drone...'];
+    }
+
+    final moteur = RegExp(r'^m([1-4]) (\d+)$').firstMatch(commande);
+    final stab = RegExp(r'^stab (\d+)$').firstMatch(commande);
+    if (moteur == null && stab == null) return const ['L Commande inconnue.'];
+    if (_etat != 'ARME') return const ['L Refuse : drone non arme.'];
+    final puissance = int.parse(moteur?[2] ?? stab![1]!);
+    final maximum = moteur != null ? 20 : 25;
+    if (puissance > maximum) return ['L Refuse : maximum $maximum %.'];
+    _couper();
+    if (moteur != null) {
+      _moteurs[int.parse(moteur[1]!) - 1] = puissance.toDouble();
+      _finEssai = _temps + 2;
+      return ['L Moteur ${moteur[1]} : $puissance %'];
+    }
+    _gaz = puissance;
+    _finEssai = _temps + 8;
+    return ['L Stabilisation : $puissance % de gaz'];
+  }
+
+  void _couper() {
+    _gaz = 0;
+    _moteurs.fillRange(0, 4, 0);
+  }
+
+  /// Le côté le plus bas accélère, comme dans le firmware (sans l'amortissement).
+  void _stabiliser() {
+    final base = math.pow(_gaz / 100, 2).toDouble();
+    const haut = 0.35 * 0.35; // 35 % au maximum par moteur
+    const gain = 0.22; // part de poussée par radian d'inclinaison
+    final corrections = [
+      for (var i = 0; i < 4; i++)
+        gain * math.pi / 180 * (-_roulis * _signesY[i] + _tangage * _signesX[i]),
+    ];
+    var echelle = 1.0;
+    for (final c in corrections) {
+      if (base + c > haut) echelle = math.min(echelle, (haut - base) / c);
+      if (base + c < 0) echelle = math.min(echelle, base / -c);
+    }
+    for (var i = 0; i < 4; i++) {
+      _moteurs[i] = 100 * math.sqrt(math.max(0, base + echelle * corrections[i]));
+    }
+  }
+}

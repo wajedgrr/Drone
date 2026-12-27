@@ -129,6 +129,82 @@ void main() {
       }
     });
 
+    testWidgets('mode démo : parcours complet', (tester) async {
+      final vrai = DroneLink();
+      tester.view.physicalSize = const Size(400, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(home: HomePage(lien: vrai)));
+      final bandeau = find.textContaining('aucun drone réel');
+      Future<void> passer(int ms) async {
+        for (var i = 0; i < ms; i += 100) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      expect(bandeau, findsNothing);
+      await tester.tap(find.text('Essayer sans drone'));
+      await passer(200);
+      expect(bandeau, findsOneWidget);
+      expect(find.text('Prêt, désarmé'), findsOneWidget);
+
+      Future<void> armer() async {
+        await tester.tap(find.text('Armer'));
+        await passer(500);
+        await tester.tap(find.text('Hélices retirées, armer'));
+        await passer(500);
+        expect(vrai.telemetrie!.arme, isTrue);
+      }
+
+      await armer();
+      await tester.tap(find.widgetWithText(OutlinedButton, 'M2 avant D'));
+      await passer(200);
+      expect(vrai.telemetrie!.moteurs, [0, 10, 0, 0]);
+      await passer(2200);
+      expect(vrai.telemetrie!.moteurs, [0, 0, 0, 0]);
+
+      await tester.tap(find.text('Lancer la stabilisation'));
+      for (var i = 0; i < 70; i++) {
+        await passer(100);
+        final t = vrai.telemetrie!;
+        expect(t.moteurs.every((p) => p >= 0 && p <= 35), isTrue);
+        // Côté droit bas : M2 + M3 poussent plus que M1 + M4.
+        if (t.roulis > 2) expect(t.moteurs[1] + t.moteurs[2], greaterThan(t.moteurs[0] + t.moteurs[3]));
+        if (t.roulis < -2) expect(t.moteurs[1] + t.moteurs[2], lessThan(t.moteurs[0] + t.moteurs[3]));
+      }
+      await tester.tap(find.text('ARRÊT D’URGENCE'));
+      await passer(200);
+      expect(vrai.telemetrie!.urgence, isTrue);
+      expect(vrai.telemetrie!.moteurs, [0, 0, 0, 0]);
+      expect(vrai.arretEnAttente, isFalse);
+      await tester.tap(find.text('Lever l’arrêt d’urgence'));
+      await passer(200);
+
+      await armer();
+      await passer(10500);
+      expect(vrai.telemetrie!.arme, isFalse); // désarmement automatique
+
+      await tester.tap(find.textContaining('Calibrer'));
+      await passer(300);
+      expect(find.text('Non calibré'), findsOneWidget);
+      await passer(2200);
+      expect(find.text('Prêt, désarmé'), findsOneWidget);
+
+      await tester.tap(find.text('Quitter'));
+      await passer(200);
+      expect(vrai.liaison, Liaison.arretee);
+      expect(vrai.journal, isEmpty);
+      expect(bandeau, findsNothing);
+    });
+
+    testWidgets('démo sur petit écran avec grand texte', (tester) async {
+      lien.demarrerDemo();
+      await ouvrir(tester, taille: const Size(320, 568), texte: 1.6);
+      expect(tester.takeException(), isNull);
+      lien.deconnecter();
+      await tester.pump();
+    });
+
     testWidgets('mise en arrière-plan : liaison coupée', (tester) async {
       await ouvrir(tester);
       lien.simuler('ARME');

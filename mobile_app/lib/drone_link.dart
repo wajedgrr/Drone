@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'drone_demo.dart';
+
 /// Mesures envoyées par le drone dix fois par seconde.
 class Telemetrie {
   const Telemetrie({
@@ -74,6 +76,7 @@ class DroneLink extends ChangeNotifier {
   static const _essaisMax = 10;
 
   RawDatagramSocket? _prise;
+  DroneDemo? _demo;
   InternetAddress? _adresse;
   int _port = portParDefaut;
   Timer? _minuterie;
@@ -89,6 +92,9 @@ class DroneLink extends ChangeNotifier {
   final List<String> journal = [];
 
   bool get connecte => liaison == Liaison.connectee;
+
+  /// Vrai quand l'application parle au drone fictif : rien n'est envoyé sur le réseau.
+  bool get demo => _demo != null;
 
   /// Vrai tant que le drone n'a pas confirmé l'arrêt d'urgence.
   bool get arretEnAttente => _arretDemande;
@@ -123,6 +129,16 @@ class DroneLink extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Remplace le drone par un drone fictif.
+  void demarrerDemo() {
+    deconnecter();
+    journal.clear();
+    _demo = DroneDemo();
+    liaison = Liaison.recherche;
+    _minuterie = Timer.periodic(_periode, (_) => _battre());
+    _battre();
+  }
+
   /// Coupe la liaison. Le drone est désarmé s'il était armé.
   void deconnecter() {
     _session++;
@@ -136,6 +152,8 @@ class DroneLink extends ChangeNotifier {
     _minuterie = null;
     _prise?.close();
     _prise = null;
+    if (_demo != null) journal.clear(); // ne pas mélanger avec un vrai drone
+    _demo = null;
     _file.clear();
     _arretDemande = false;
     telemetrie = null;
@@ -154,7 +172,7 @@ class DroneLink extends ChangeNotifier {
 
   /// Arrêt d'urgence : annule les commandes en attente et insiste jusqu'à confirmation du drone.
   void arretUrgence() {
-    if (_prise == null) return;
+    if (liaison == Liaison.arretee) return;
     _file.clear();
     _arretDemande = true;
     for (var i = 0; i < 3; i++) {
@@ -171,6 +189,8 @@ class DroneLink extends ChangeNotifier {
       _envoyer('H');
       if (_file.isNotEmpty) _essayer(_file.first);
     }
+    final demo = _demo;
+    if (demo != null) _traiterTout(demo.avancer());
     if (connecte && _horloge.elapsed - _derniereReception > _delaiPerte) {
       liaison = Liaison.recherche;
       telemetrie = null;
@@ -192,6 +212,11 @@ class DroneLink extends ChangeNotifier {
   }
 
   void _envoyer(String message) {
+    final demo = _demo;
+    if (demo != null) {
+      _traiterTout(demo.recevoir(message));
+      return;
+    }
     try {
       _prise?.send(ascii.encode(message), _adresse!, _port);
     } on SocketException {
@@ -208,6 +233,14 @@ class DroneLink extends ChangeNotifier {
     if (change) notifyListeners();
   }
 
+  void _traiterTout(List<String> messages) {
+    var change = false;
+    for (final m in messages) {
+      change = _traiter(m) || change;
+    }
+    if (change) notifyListeners();
+  }
+
   bool _traiter(String message) {
     if (message.startsWith('T ')) {
       final t = Telemetrie.lire(message);
@@ -217,7 +250,7 @@ class DroneLink extends ChangeNotifier {
       if (t.urgence) _arretDemande = false;
       if (liaison != Liaison.connectee) {
         liaison = Liaison.connectee;
-        _noter('Drone connecté');
+        _noter(demo ? 'Démo démarrée' : 'Drone connecté');
       }
       return true;
     }
